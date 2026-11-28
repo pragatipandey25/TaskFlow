@@ -28,8 +28,9 @@ export const LoginPage: React.FC = () => {
     try {
       await login({ email, password });
       navigate(from, { replace: true });
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Invalid email or password');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid email or password';
+      setErrorMessage(msg);
     } finally {
       setLoading(false);
     }

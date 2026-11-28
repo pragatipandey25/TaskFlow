@@ -4,8 +4,9 @@ import { jobApiService, CreateJobPayload, ListJobsParams } from '../services/job
 import { JobStatus, JobPriority, JobType } from '@taskflow/shared';
 
 describe('Job API Service & DLQ Client', () => {
-  let getSpy: any;
-  let postSpy: any;
+  // Spies typed as ReturnType<typeof jest.spyOn>
+  let getSpy: ReturnType<typeof jest.spyOn>;
+  let postSpy: ReturnType<typeof jest.spyOn>;
 
   beforeEach(() => {
     getSpy = jest.spyOn(apiClient, 'get');

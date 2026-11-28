@@ -15,6 +15,7 @@ import {
   UserRole,
   JobStatus,
   WorkerStatus,
+  isValidJobTransition,
 } from '@taskflow/shared';
 import {
   CheckCircle2,
@@ -67,6 +68,7 @@ export const DashboardPage: React.FC = () => {
   const [queues, setQueues] = useState<QueueListItem[]>([]);
   const [workers, setWorkers] = useState<WorkerResponse[]>([]);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [totalJobCount, setTotalJobCount] = useState<number>(0);
   const [dlqTotal, setDlqTotal] = useState<number>(0);
   const [recentEvents, setRecentEvents] = useState<RecentEvent[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -77,13 +79,14 @@ export const DashboardPage: React.FC = () => {
       const [queueData, workerData, jobData, dlqData] = await Promise.all([
         queueService.listQueues().catch(() => []),
         workerService.listWorkers().catch(() => []),
-        jobApiService.listJobs({ limit: 100 }).catch(() => ({ data: [] })),
-        jobApiService.getDlqStats().catch(() => ({ totalDeadLetters: 0 })),
+        jobApiService.listJobs({ limit: 100 }).catch(() => ({ data: [], pagination: { totalItems: 0, totalPages: 1, currentPage: 1, limit: 100 } })),
+        jobApiService.getDlqStats().catch(() => ({ totalDeadLetters: 0, byQueue: {} })),
       ]);
 
       setQueues(queueData);
       setWorkers(workerData);
       setJobs(jobData.data || []);
+      setTotalJobCount(jobData.pagination?.totalItems ?? (jobData.data || []).length);
       setDlqTotal(dlqData.totalDeadLetters || 0);
     } catch {
       // Squelch errors for smooth polling
@@ -162,15 +165,35 @@ export const DashboardPage: React.FC = () => {
         timestamp: envelope.timestamp || new Date().toISOString(),
       };
 
-      setRecentEvents((prev) => [newEvent, ...prev.slice(0, 19)]);
+      // Event deduplication: suppress duplicate event notifications
+      setRecentEvents((prev) => {
+        if (prev.some((e) => e.id === newEvent.id)) return prev;
+        return [newEvent, ...prev.slice(0, 19)];
+      });
 
-      // Update in-memory job status if present in state
+      // Update in-memory job status with transition validation
       setJobs((prev) => {
         const idx = prev.findIndex((j) => j.jobId === data.jobId || j.id === data.jobId);
         if (idx !== -1) {
-          const updated = { ...prev[idx] };
-          if ('status' in data && data.status) updated.status = data.status;
-          if ('progress' in data && data.progress !== undefined) updated.progress = data.progress;
+          const current = prev[idx];
+          const updated = { ...current };
+
+          if ('status' in data && data.status) {
+            if (isValidJobTransition(current.status, data.status)) {
+              updated.status = data.status;
+            }
+          }
+          if ('progress' in data && data.progress !== undefined) {
+            const isTerminal = [
+              JobStatus.COMPLETED,
+              JobStatus.FAILED,
+              JobStatus.DEAD_LETTER,
+              JobStatus.CANCELLED,
+            ].includes(current.status);
+            if (!isTerminal && (current.progress === undefined || data.progress >= current.progress)) {
+              updated.progress = data.progress;
+            }
+          }
           const next = [...prev];
           next[idx] = updated;
           return next;
@@ -188,7 +211,7 @@ export const DashboardPage: React.FC = () => {
     let completed = 0;
     let failed = 0;
     let retrying = 0;
-    let deadLetter = dlqTotal;
+    const deadLetter = dlqTotal;
     let cancelled = 0;
 
     jobs.forEach((j) => {
@@ -221,7 +244,7 @@ export const DashboardPage: React.FC = () => {
     });
 
     return {
-      total: jobs.length,
+      total: totalJobCount || jobs.length,
       pending,
       queued,
       processing,
@@ -231,7 +254,7 @@ export const DashboardPage: React.FC = () => {
       deadLetter,
       cancelled,
     };
-  }, [jobs, dlqTotal]);
+  }, [jobs, dlqTotal, totalJobCount]);
 
   const activeWorkerCount = useMemo(() => {
     return workers.filter((w) => w.status === WorkerStatus.HEALTHY).length;

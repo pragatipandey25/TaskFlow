@@ -34,8 +34,9 @@ export const RegisterPage: React.FC = () => {
     try {
       await register({ name, email, password });
       navigate('/dashboard', { replace: true });
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to register account');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to register account';
+      setErrorMessage(msg);
     } finally {
       setLoading(false);
     }

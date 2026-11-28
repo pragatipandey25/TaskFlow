@@ -36,8 +36,9 @@ export const HealthPage: React.FC = () => {
     try {
       const res = await apiClient.get<{ success: boolean; data: HealthData }>('/health/ready');
       setHealth(res.data.data);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to reach health endpoint');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to reach health endpoint';
+      setError(msg);
     } finally {
       setLoading(false);
     }

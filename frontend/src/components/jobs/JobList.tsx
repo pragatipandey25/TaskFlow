@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { JobRecord, jobApiService } from '../../services/job.service';
-import { JobStatus, SocketEventName, UserRole, JobType } from '@taskflow/shared';
+import { JobStatus, SocketEventName, UserRole, JobType, isValidJobTransition } from '@taskflow/shared';
 import { useSocket } from '../../context/SocketContext';
 import { useAuth } from '../../context/AuthContext';
 import { useJobEvents } from '../../hooks/useJobEvents';
@@ -133,10 +133,22 @@ export const JobList: React.FC<JobListProps> = ({
         const updated: JobRecord = { ...existing };
 
         if ('status' in data && data.status) {
-          updated.status = data.status;
+          // Out-of-order event regression protection
+          if (isValidJobTransition(existing.status, data.status)) {
+            updated.status = data.status;
+          }
         }
         if ('progress' in data && data.progress !== undefined) {
-          updated.progress = data.progress;
+          const isTerminal = [
+            JobStatus.COMPLETED,
+            JobStatus.FAILED,
+            JobStatus.DEAD_LETTER,
+            JobStatus.CANCELLED,
+          ].includes(existing.status);
+
+          if (!isTerminal && (existing.progress === undefined || data.progress >= existing.progress)) {
+            updated.progress = data.progress;
+          }
         }
         if ('attemptsMade' in data && data.attemptsMade !== undefined) {
           updated.attemptsMade = data.attemptsMade;

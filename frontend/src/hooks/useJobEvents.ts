@@ -1,10 +1,11 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   SocketEventName,
   SocketEventEnvelope,
   JobEventPayload,
   JobProgressPayload,
   JobStatus,
+  isValidJobTransition,
 } from '@taskflow/shared';
 import { useSocket } from '../context/SocketContext';
 
@@ -24,6 +25,18 @@ export function useJobEvents(options: UseJobEventsOptions = {}) {
   const [currentStatus, setCurrentStatus] = useState<JobStatus | null>(null);
   const [lastEvent, setLastEvent] = useState<SocketEventEnvelope<JobEventPayload | JobProgressPayload> | null>(null);
 
+  // Keep ref of current status to guard against out-of-order lifecycle regressions
+  const currentStatusRef = useRef<JobStatus | null>(null);
+  const currentProgressRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    currentStatusRef.current = currentStatus;
+  }, [currentStatus]);
+
+  useEffect(() => {
+    currentProgressRef.current = currentProgress;
+  }, [currentProgress]);
+
   // Subscribe to room if specific jobId provided
   useEffect(() => {
     if (jobId && isConnected) {
@@ -39,14 +52,29 @@ export function useJobEvents(options: UseJobEventsOptions = {}) {
     (envelope: SocketEventEnvelope<JobProgressPayload>) => {
       if (jobId && envelope.data.jobId !== jobId) return;
 
-      setCurrentProgress(envelope.data.progress);
+      const newProgress = envelope.data.progress;
+      const prevProgress = currentProgressRef.current;
+      const prevStatus = currentStatusRef.current;
+
+      // Do not allow progress to regress if job is in a terminal state or higher progress
+      const isTerminal = prevStatus && [
+        JobStatus.COMPLETED,
+        JobStatus.FAILED,
+        JobStatus.DEAD_LETTER,
+        JobStatus.CANCELLED,
+      ].includes(prevStatus);
+
+      if (!isTerminal && (prevProgress === null || newProgress >= prevProgress)) {
+        setCurrentProgress(newProgress);
+      }
+
       if (envelope.data.message) {
         setCurrentMessage(envelope.data.message);
       }
       setLastEvent(envelope);
 
       if (onProgress) {
-        onProgress(envelope.data.progress, envelope.data.message);
+        onProgress(newProgress, envelope.data.message);
       }
       if (onEvent) {
         onEvent(envelope);
@@ -55,12 +83,21 @@ export function useJobEvents(options: UseJobEventsOptions = {}) {
     [jobId, onProgress, onEvent]
   );
 
-  // Handle Lifecycle Events
+  // Handle Lifecycle Events with out-of-order regression protection
   const handleLifecycle = useCallback(
     (envelope: SocketEventEnvelope<JobEventPayload>) => {
       if (jobId && envelope.data.jobId !== jobId) return;
 
-      setCurrentStatus(envelope.data.status);
+      const incomingStatus = envelope.data.status;
+      const prevStatus = currentStatusRef.current;
+
+      // Validate FSM transition: prevent out-of-order events from regressing terminal or authoritative states
+      if (prevStatus && !isValidJobTransition(prevStatus, incomingStatus)) {
+        // Out-of-order event detected, suppress state regression
+        return;
+      }
+
+      setCurrentStatus(incomingStatus);
       if (envelope.data.progress !== undefined) {
         setCurrentProgress(envelope.data.progress);
       }
@@ -70,7 +107,7 @@ export function useJobEvents(options: UseJobEventsOptions = {}) {
       setLastEvent(envelope);
 
       if (onStatusChange) {
-        onStatusChange(envelope.data.status, envelope.data);
+        onStatusChange(incomingStatus, envelope.data);
       }
       if (onEvent) {
         onEvent(envelope);

@@ -154,7 +154,7 @@ export const AnalyticsPage: React.FC = () => {
     ).length;
     const totalTerminal = terminalCompleted + terminalFailed;
 
-    const rate = totalTerminal > 0 ? ((terminalCompleted / totalTerminal) * 100).toFixed(1) : '100.0';
+    const rate = totalTerminal > 0 ? `${((terminalCompleted / totalTerminal) * 100).toFixed(1)}%` : 'N/A';
 
     return {
       rate,
@@ -195,7 +195,7 @@ export const AnalyticsPage: React.FC = () => {
             <span>Terminal Success Rate</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="text-3xl font-extrabold text-white">{successMetrics.rate}%</div>
+          <div className="text-3xl font-extrabold text-white">{successMetrics.rate}</div>
           <p className="text-xs text-slate-500 mt-1">
             {successMetrics.completed} succeeded / {successMetrics.total} resolved
           </p>
