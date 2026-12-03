@@ -1,0 +1,29 @@
+# Dependencies
+node_modules
+**/node_modules
+
+# Compiled outputs & caches
+dist
+**/dist
+build
+coverage
+*.tsbuildinfo
+.eslintcache
+
+# Local secrets & environment files (never bake into images)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Version control & editor files
+.git
+.gitignore
+.github
+.vscode
+.idea
+*.log
+logs
+npm-debug.log*

@@ -248,20 +248,21 @@ The following items remain **`NOT VERIFIED`** due to the absence of Docker on th
 ## Milestone 9: Dockerization, Orchestration & Production Readiness
 
 ### 9.1 Objectives
-Containerize all components and configure multi-service orchestration with health checks and volume persistence.
+Containerize all components and configure multi-service orchestration with health checks, fail-fast secret validation, and volume persistence.
 
 ### 9.2 Key Engineering Deliverables
-- Author multi-stage Dockerfiles:
-  - `docker/Dockerfile.api`: Lightweight Node.js Alpine image for Express API.
-  - `docker/Dockerfile.worker`: Optimized worker container with process monitors.
-  - `docker/Dockerfile.frontend`: Multi-stage build producing static assets served via Nginx.
-- Author `docker-compose.yml`:
-  - Services: `mongo`, `redis`, `api`, `worker` (scalable), `frontend`.
-  - Health checks: Configured for MongoDB (`mongosh`), Redis (`redis-cli ping`), and API (`/api/health`).
-  - Persistent volume definitions for MongoDB and Redis data.
-- Write production README documentation and operational deployment guide.
+- Author root `.dockerignore` and multi-stage Dockerfiles (`infrastructure/docker/`):
+  - `infrastructure/docker/Dockerfile.backend`: Lightweight Node.js 20 Alpine multi-stage image for Express API & Socket.io (`npm ci --omit=dev`, `tini`, non-root `USER node`, `/api/health` `HEALTHCHECK`).
+  - `infrastructure/docker/Dockerfile.worker`: Optimized BullMQ background worker container (`npm ci --omit=dev`, `tini`, non-root `USER node`).
+  - `infrastructure/docker/Dockerfile.frontend`: Multi-stage Vite SPA build served via `nginx:alpine` with `infrastructure/docker/nginx.conf` proxying `/api/` and `/socket.io/` (WebSocket upgrades) to `backend:5000`.
+- Author synchronized Compose orchestration (`docker-compose.yml` & `infrastructure/docker-compose.yml`):
+  - Services: `mongodb`, `redis`, `backend`, `worker` (scalable, no fixed `container_name` or host ports), `frontend`.
+  - Health checks: Configured for MongoDB (`mongosh`), Redis (`redis-cli ping`), Backend API (`/api/health`), and Frontend (`wget`), with `service_healthy` startup dependencies.
+  - Fail-fast secret validation: Required `${JWT_SECRET:?...}` and `${JWT_REFRESH_SECRET:?...}` (>= 32 chars enforced by `env.config.ts`) passed to both `backend` and `worker` with zero hardcoded production secrets.
+  - Persistent volume definitions (`mongo_data`, `redis_data`) for MongoDB and Redis data.
+- Provide `.env.example`, `backend/.env.example`, `frontend/.env.example`, and production README operational deployment guide.
 
-### 9.3 Acceptance Criteria
-- [ ] Complete system starts reliably with a single command: `docker compose up --build`.
-- [ ] Scaling workers dynamically works seamlessly: `docker compose up --scale worker=4 -d`.
-- [ ] Data persists safely across container stops and restarts.
+### 9.3 Acceptance Criteria (Live Docker Verification Pending on Docker-Enabled Host)
+- [ ] Complete system starts reliably with a single command: `docker compose up --build` (`NOT VERIFIED` locally — `docker` CLI unavailable on Windows host).
+- [ ] Scaling workers dynamically works seamlessly: `docker compose up --scale worker=4 -d` (`NOT VERIFIED` locally).
+- [ ] Data persists safely across container stops and restarts (`NOT VERIFIED` locally).

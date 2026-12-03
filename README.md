@@ -136,18 +136,16 @@ All architectural specifications, designs, schemas, and roadmaps are split into 
 
 ```text
 TaskFlow/
-├── docs/                             # Architectural and planning documentation
-│   ├── ARCHITECTURE.md
-│   ├── SYSTEM_DESIGN.md
-│   ├── DATABASE_SCHEMA.md
-│   ├── API_DOCUMENTATION.md
-│   ├── DEVELOPMENT_ROADMAP.md
-│   └── TESTING_STRATEGY.md
-├── docker/                           # Container definitions and orchestration
-│   ├── docker-compose.yml            # Multi-service setup (API, Workers, Mongo, Redis)
-│   ├── Dockerfile.api                # Production image for Express API
-│   ├── Dockerfile.worker             # Production image for Background Workers
-│   └── Dockerfile.frontend           # Multi-stage image for React SPA
+├── .dockerignore                     # Excludes node_modules, dist, .env secrets from images
+├── .env.example                      # Production Docker Compose env template (root)
+├── docker-compose.yml                # Root multi-service orchestration (mongodb, redis, backend, worker, frontend)
+├── infrastructure/                   # Container definitions and Nginx reverse proxy
+│   ├── docker-compose.yml            # Mirrors root orchestration for npm docker:* scripts
+│   └── docker/
+│       ├── Dockerfile.backend        # Multi-stage Node 20 Alpine image for Express API
+│       ├── Dockerfile.worker         # Multi-stage Node 20 Alpine image for BullMQ workers
+│       ├── Dockerfile.frontend       # Multi-stage Vite SPA build + Nginx runner
+│       └── nginx.conf                # SPA routing + /api/ & /socket.io/ WebSocket proxy
 ├── backend/                          # Backend source code (Modular Monolith)
 │   ├── package.json
 │   ├── tsconfig.json
@@ -188,13 +186,13 @@ TaskFlow/
 
 ## 7. Current Project Status
 
-- **Phase**: **Milestone 8 — Testing Suite & Performance Optimization (Complete)**
+- **Phase**: **Milestone 9 — Dockerization, Orchestration & Production Readiness (Implemented; Docker Runtime Verification Pending)**
 - **Verification Summary**:
   - Full TypeScript monorepo typecheck (`npm run typecheck`) and production build (`npm run build`) across `@taskflow/shared`, `@taskflow/backend`, and `@taskflow/frontend`: **0 errors**.
   - ESLint verification (`npm run lint`): **0 errors, 0 warnings**.
-  - Automated Jest test suites: **33 suites, 269 tests passed, 0 failed** (7 shared + 234 backend + 28 frontend).
+  - Automated Jest test suites (using `MongoMemoryReplSet` / `MiniRedisServer` on local host): **33 suites, 270 tests passed, 0 failed** (7 shared + 235 backend + 28 frontend).
   - Backend test coverage (`npm run test:coverage --workspace=backend`): **89.07% statements, 77.86% branches, 87.25% functions, 89.46% lines**.
-  - Reproducible load benchmark (`npm run benchmark:load --workspace=backend`), MongoDB compound/partial index optimizations, `.lean()` query projection, and `.github/workflows/ci.yml` CI pipeline configured.
+  - Multi-stage Dockerfiles (`infrastructure/docker/Dockerfile.*`), Nginx WebSocket/API reverse proxy, `.dockerignore`, `.env.example` templates, and fail-fast Compose configurations (`docker-compose.yml` & `infrastructure/docker-compose.yml`) implemented; live container checks (`docker compose up --build`, `--scale worker=4`, volume persistence, and Milestone 8 deferred infrastructure items) remain **`NOT VERIFIED`** locally due to no Docker CLI on the Windows host.
 
 ---
 
@@ -266,3 +264,60 @@ npm run build
   - `test-shared-and-frontend`: Runs `@taskflow/shared` and `@taskflow/frontend` Jest suites.
   - `test-backend`: Provisions `redis:7.2-alpine` and `mongo:7.0` service containers and executes `npm test --workspace=backend`.
   - `build-production`: Verifies `npm run build` across all workspaces after all quality checks pass.
+
+---
+
+## 9. Production Deployment & Container Operations Guide
+
+### 9.1 Required Secret Configuration (Fail-Fast)
+Both `backend` and `worker` enforce `NODE_ENV=production` secret validation in [`backend/src/config/env.config.ts`](./backend/src/config/env.config.ts). Compose will fail fast if `JWT_SECRET` or `JWT_REFRESH_SECRET` is unset, and Node services will exit if either secret is under **32 characters** or uses development defaults.
+
+1. Copy the root environment template:
+   ```bash
+   cp .env.example .env
+   ```
+2. Generate two distinct 32+ character cryptographic secrets and paste them into `.env`:
+   ```bash
+   # Linux / macOS / Git Bash
+   openssl rand -hex 32
+
+   # Cross-platform Node.js
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+3. Never commit `.env` (already excluded by `.gitignore` and `.dockerignore`).
+
+### 9.2 Single-Command Startup & Worker Scaling
+```bash
+# Build images and start mongodb, redis, backend, worker, and frontend (reads root .env)
+docker compose up --build -d
+
+# Or using the infrastructure Compose file with explicit root .env
+docker compose --env-file .env -f infrastructure/docker-compose.yml up --build -d
+
+# Dynamically scale background BullMQ workers horizontally (e.g., 4 replicas)
+docker compose up --scale worker=4 -d
+
+# Inspect container health and service logs
+docker compose ps
+docker compose logs -f backend worker
+```
+
+### 9.3 Health Endpoints & Reverse Proxy Routing
+- **Frontend SPA (Nginx):** `http://localhost/` (port `80`, proxies `/api/*` and WebSocket `/socket.io/*` to `backend:5000`).
+- **API Liveness:** `GET http://localhost/api/health` (or `http://localhost:5000/api/health`).
+- **API Readiness (MongoDB + Redis):** `GET http://localhost/api/health/ready`.
+
+### 9.4 Data Persistence & Safe Shutdown
+- MongoDB data persists in named volume `mongo_data` (`/data/db`) and Redis AOF state persists in `redis_data` (`/data`).
+- Stop services while **preserving** data:
+  ```bash
+  docker compose down
+  ```
+- Warning: `docker compose down -v` deletes persistent volumes and wipes all queued/stored data.
+
+### 9.5 Verification Checklist on Docker-Enabled Host
+Because the local build environment lacks Docker, run the following on a Docker-enabled host or CI runner before production cutover:
+1. Verify `docker compose up --build -d` reaches `healthy` status across `mongodb`, `redis`, `backend`, and `frontend`.
+2. Verify `docker compose up --scale worker=4 -d` connects 4 worker replicas and executes jobs without duplicate processing.
+3. Verify `docker compose down && docker compose up -d` preserves users, jobs, and Redis state across restarts.
+4. Execute the deferred Milestone 8 real-container, stalled-job `SIGKILL`, browser E2E, and HTTP load benchmarks documented in [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md#L244-L252).

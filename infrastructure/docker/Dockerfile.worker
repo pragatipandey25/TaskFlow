@@ -3,35 +3,49 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy root and package manifests
-COPY package.json ./
+RUN apk add --no-cache python3 make g++
+
+COPY package.json package-lock.json ./
 COPY shared/package.json ./shared/
 COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
 
-# Install dependencies
-RUN npm install
+RUN npm ci
 
-# Copy source files
 COPY shared/ ./shared/
 COPY backend/ ./backend/
 
-# Build shared and backend
-RUN npm run build --workspace=shared
-RUN npm run build --workspace=backend
+RUN npm run build --workspace=shared && npm run build --workspace=backend
 
-# Production Worker Runner
+# Production dependency installation stage
+FROM node:20-alpine AS prod-deps
+
+WORKDIR /app
+RUN apk add --no-cache python3 make g++
+
+COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
+COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
+
+RUN npm ci --omit=dev --workspace=shared --workspace=backend && npm cache clean --force
+
+# Minimal Production Worker Runner
 FROM node:20-alpine AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY package.json ./
-COPY shared/package.json ./shared/
-COPY backend/package.json ./backend/
+RUN apk add --no-cache tini
 
-RUN npm install --omit=dev
+COPY --chown=node:node package.json ./
+COPY --chown=node:node shared/package.json ./shared/
+COPY --chown=node:node backend/package.json ./backend/
+COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
+COPY --chown=node:node --from=builder /app/shared/dist ./shared/dist
+COPY --chown=node:node --from=builder /app/backend/dist ./backend/dist
 
-COPY --from=builder /app/shared/dist ./shared/dist
-COPY --from=builder /app/backend/dist ./backend/dist
+USER node
 
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "backend/dist/worker-entry.js"]
