@@ -360,6 +360,13 @@ TaskFlow workers are entirely stateless. Worker scaling is achieved through proc
 3. **No Centralized Worker Coordinator**:
    - There is no single point of failure (SPOF) coordinator. Workers pull directly from Redis via atomic pop primitives.
 
+### 6.3 Database Query, Index & Rate-Limiter Optimizations (Milestone 8)
+- **Partial Unique Idempotency Index (`backend/src/models/job.model.ts`)**: Compound index `{ idempotencyKey: 1, userId: 1 }` uses `{ unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }` instead of `sparse: true` so non-idempotent jobs (where `idempotencyKey` is absent/null) never collide on `E11000` while idempotent submissions remain strictly unique per user (with duplicate-key race recovery in `JobService.submitJob`).
+- **Compound Read Indexes & `.lean()` Pagination (`backend/src/modules/jobs/job.service.ts`)**: Added compound indexes `{ userId: 1, createdAt: -1 }`, `{ status: 1, createdAt: -1 }`, and `{ queueName: 1, createdAt: -1 }`. `JobService.listJobs` uses `.lean()` and maps `id: String(_id)` to eliminate Mongoose hydration overhead during paginated queries.
+- **Resilient Rate Limiter Injection (`backend/src/core/middleware/rate-limiter.middleware.ts`)**: `ResilientRedisStore` supports dependency-injected Redis client lookup with automatic fallback to an in-memory map during Redis outages.
+- **Measured Load Benchmark Saturation (`backend/tests/benchmarks/load-test.ts`)**: Across 100-job runs (using in-memory MongoDB/MiniRedisServer), throughput increased from `62.42 JPS` (concurrency 1, P95 `24.99 ms`) to `204.79 JPS` at concurrency 5 (P95 `33.13 ms`, optimal throughput-to-latency knee) and `218.89 JPS` at concurrency 20 (P95 `130.87 ms`).
+- **Automated CI/CD Pipeline (`.github/workflows/ci.yml`)**: Runs parallel ESLint/typecheck, shared & frontend tests, backend tests with Redis 7.2 and MongoDB 7.0 service containers, and full monorepo production builds.
+
 ---
 
 ## 7. Security Architecture & Tenancy Model

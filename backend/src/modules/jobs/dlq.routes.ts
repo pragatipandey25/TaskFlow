@@ -30,4 +30,10 @@ router.post(
   asyncHandler(DlqController.redriveSingle)
 );
 
+router.post(
+  '/:id/redrive',
+  requireRole(UserRole.DEVELOPER, UserRole.ADMIN),
+  asyncHandler(DlqController.redriveSingle)
+);
+
 export const dlqRoutes = router;

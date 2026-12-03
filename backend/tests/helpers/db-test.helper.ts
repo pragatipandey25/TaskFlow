@@ -17,6 +17,7 @@ export async function setupTestDatabase(): Promise<void> {
 
   mongoReplSet = await MongoMemoryReplSet.create({
     replSet: { count: 1, storageEngine: 'wiredTiger' },
+    instanceOpts: [{ launchTimeout: 30000 }],
     binary: binaryOptions,
   });
 

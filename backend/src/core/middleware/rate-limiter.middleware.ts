@@ -1,4 +1,5 @@
 import rateLimit, { Store, Options, ClientRateLimitInfo } from 'express-rate-limit';
+import type { Redis } from 'ioredis';
 import { env } from '../../config/env.config.js';
 import { getRedisClient } from '../../config/redis.js';
 import { logger } from '../logging/logger.js';
@@ -7,13 +8,15 @@ import { logger } from '../logging/logger.js';
  * Resilient Redis Store for express-rate-limit with automatic fallback
  * to in-memory map during Redis downtime.
  */
-class ResilientRedisStore implements Store {
+export class ResilientRedisStore implements Store {
   public windowMs: number = 15 * 60 * 1000;
   private inMemoryFallback = new Map<string, { count: number; resetTime: number }>();
   public prefix: string;
+  private getRedis: () => Redis;
 
-  constructor(prefix: string = 'rl:auth:') {
+  constructor(prefix: string = 'rl:auth:', getRedis: () => Redis = getRedisClient) {
     this.prefix = prefix;
+    this.getRedis = getRedis;
   }
 
   init(options: Options): void {
@@ -23,7 +26,7 @@ class ResilientRedisStore implements Store {
   async increment(key: string): Promise<ClientRateLimitInfo> {
     const redisKey = `${this.prefix}${key}`;
     try {
-      const redis = getRedisClient();
+      const redis = this.getRedis();
       if (redis.status === 'ready' || redis.status === 'connect') {
         const pipeline = redis.pipeline();
         pipeline.incr(redisKey);
@@ -72,7 +75,7 @@ class ResilientRedisStore implements Store {
   async decrement(key: string): Promise<void> {
     const redisKey = `${this.prefix}${key}`;
     try {
-      const redis = getRedisClient();
+      const redis = this.getRedis();
       if (redis.status === 'ready' || redis.status === 'connect') {
         await redis.decr(redisKey);
         return;
@@ -90,7 +93,7 @@ class ResilientRedisStore implements Store {
   async resetKey(key: string): Promise<void> {
     const redisKey = `${this.prefix}${key}`;
     try {
-      const redis = getRedisClient();
+      const redis = this.getRedis();
       if (redis.status === 'ready' || redis.status === 'connect') {
         await redis.del(redisKey);
       }

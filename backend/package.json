@@ -13,7 +13,8 @@
     "dev": "tsx watch src/server.ts",
     "dev:worker": "tsx watch src/worker-entry.ts",
     "test": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --runInBand --forceExit",
-    "test:coverage": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --coverage --runInBand --forceExit"
+    "test:coverage": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --coverage --runInBand --forceExit",
+    "benchmark:load": "tsx tests/benchmarks/load-test.ts"
   },
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",

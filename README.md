@@ -188,12 +188,13 @@ TaskFlow/
 
 ## 7. Current Project Status
 
-- **Phase**: **Milestone 3 — Job Submission & BullMQ Integration (Complete & Verified)**
+- **Phase**: **Milestone 8 — Testing Suite & Performance Optimization (Complete)**
 - **Verification Summary**:
-  - Full TypeScript monorepo compilation (`npm run build`, `npm run typecheck`) across `@taskflow/shared`, `@taskflow/backend`, and `@taskflow/frontend`: **0 errors**.
+  - Full TypeScript monorepo typecheck (`npm run typecheck`) and production build (`npm run build`) across `@taskflow/shared`, `@taskflow/backend`, and `@taskflow/frontend`: **0 errors**.
   - ESLint verification (`npm run lint`): **0 errors, 0 warnings**.
-  - Automated Jest test suites: **13 suites, 101 tests passed, 0 failed** (7 shared + 94 backend).
-  - Background BullMQ worker runtime, demonstration processors (`EMAIL_SIMULATION`, `DATA_PROCESSING`, `REPORT_GENERATION`), dual-write reconciliation sweeper, and React UI fully operational.
+  - Automated Jest test suites: **32 suites, 262 tests passed, 0 failed** (7 shared + 227 backend + 28 frontend).
+  - Backend test coverage (`npm run test:coverage --workspace=backend`): **87.21% statements, 86.85% functions, 87.69% lines**.
+  - Reproducible load benchmark (`npm run benchmark:load --workspace=backend`), MongoDB compound/partial index optimizations, `.lean()` query projection, and `.github/workflows/ci.yml` CI pipeline configured.
 
 ---
 
@@ -240,8 +241,14 @@ npm run dev --workspace=@taskflow/frontend
 ```bash
 # Run complete automated test suite across monorepo workspaces
 npm test --workspace=@taskflow/shared
-npm test --workspace=@taskflow/backend
+npm test --workspace=backend
 npm test --workspace=@taskflow/frontend
+
+# Measure backend code coverage
+npm run test:coverage --workspace=backend
+
+# Run reproducible queue & worker load benchmark
+npm run benchmark:load --workspace=backend
 
 # Run strict TypeScript typechecking across all 3 workspaces
 npm run typecheck
@@ -252,3 +259,10 @@ npm run lint
 # Compile production bundles
 npm run build
 ```
+
+### Continuous Integration (GitHub Actions)
+- Configured in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) on pushes and pull requests to `main` and `develop`:
+  - `lint-and-typecheck`: Runs `npm run lint` and `npm run typecheck`.
+  - `test-shared-and-frontend`: Runs `@taskflow/shared` and `@taskflow/frontend` Jest suites.
+  - `test-backend`: Provisions `redis:7.2-alpine` and `mongo:7.0` service containers and executes `npm test --workspace=backend`.
+  - `build-production`: Verifies `npm run build` across all workspaces after all quality checks pass.

@@ -201,9 +201,16 @@ const JobSchema = new Schema<IJobDocument>(
 
 // Compound indexes for high-throughput dashboard querying, user isolation, and reconciliation
 JobSchema.index({ userId: 1, status: 1, createdAt: -1 });
+JobSchema.index({ userId: 1, createdAt: -1 });
 JobSchema.index({ queueName: 1, status: 1, createdAt: -1 });
+JobSchema.index({ queueName: 1, createdAt: -1 });
+JobSchema.index({ status: 1, createdAt: -1 });
 JobSchema.index({ status: 1, priority: 1, createdAt: 1 });
 JobSchema.index({ status: 1, updatedAt: 1 }); // For outbox / reconciliation sweepers
+JobSchema.index(
+  { idempotencyKey: 1, userId: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 
 export const JobModel: Model<IJobDocument> =
   (mongoose.models.Job as Model<IJobDocument>) ||

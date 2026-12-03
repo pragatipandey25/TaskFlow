@@ -126,8 +126,14 @@ flowchart BT
 # Run shared types test suite
 npm test --workspace=@taskflow/shared
 
-# Run backend unit, integration, and security test suites
-npm test --workspace=@taskflow/backend
+# Run backend regression suite
+npm test --workspace=backend
+
+# Run backend Jest coverage report
+npm run test:coverage --workspace=backend
+
+# Run reproducible queue/worker load benchmark
+npm run benchmark:load --workspace=backend
 
 # Run frontend SPA test suite
 npm test --workspace=@taskflow/frontend
@@ -137,25 +143,26 @@ npm run typecheck
 
 # Run ESLint across codebases
 npm run lint
+
+# Run monorepo production build
+npm run build
 ```
 
 ---
 
-## 5. Milestone 3 Verification Matrix (Verified 101/101 Tests)
+## 5. Milestone 8 Verification & Coverage Matrix
 
-| Test Suite File | Domain / Category | Tests Passed | Status |
+| Workspace / Suite | Scope | Result | Notes |
 | :--- | :--- | :--- | :--- |
-| `shared/src/__tests__/shared-types.spec.ts` | Shared Types, Enums & FSM Transitions | 7 / 7 | PASS |
-| `backend/tests/unit/job-validation.test.ts` | Zod Validation, Priority, Payload Sanitization | 5 / 5 | PASS |
-| `backend/tests/unit/processor-registry.test.ts` | Processor Registry & Handlers (Email, Data, Report) | 6 / 6 | PASS |
-| `backend/tests/unit/reconciliation.test.ts` | Dual-Write Reconciliation & Orphaned State Recovery | 3 / 3 | PASS |
-| `backend/tests/unit/token.service.test.ts` | JWT Token Generation & Verification | 3 / 3 | PASS |
-| `backend/tests/unit/env.config.test.ts` | Environment Configuration Validation | 2 / 2 | PASS |
-| `backend/tests/unit/app-error.test.ts` | Error Hierarchy & Status Codes | 4 / 4 | PASS |
-| `backend/tests/integration/job-submission.test.ts` | Job Submission, RBAC, Idempotency, User Isolation | 14 / 14 | PASS |
-| `backend/tests/integration/worker-execution.test.ts` | Worker Execution, Progress, Retry, DLQ, Cancellation | 5 / 5 | PASS |
-| `backend/tests/integration/security-hardening.test.ts` | Refresh Token Rotation Race & Concurrency | 6 / 6 | PASS |
-| `backend/tests/integration/auth.test.ts` | User Authentication, Rotation & Inactive Accounts | 18 / 18 | PASS |
-| `backend/tests/integration/rbac.test.ts` | Role Hierarchy & Middleware Enforcement | 24 / 24 | PASS |
-| `backend/tests/integration/health.test.ts` | Liveness & Readiness Probes | 4 / 4 | PASS |
-| **Monorepo Total** | **All 13 Suites Combined** | **101 / 101** | **100% PASS** |
+| `@taskflow/shared` (`1 suite`) | Core enums, FSM transitions, RBAC hierarchy | 7 / 7 PASS | `npm test --workspace=@taskflow/shared` |
+| `@taskflow/frontend` (`4 suites`) | Auth/RBAC, Job/DLQ client, Socket realtime, audit | 28 / 28 PASS | `npm test --workspace=@taskflow/frontend` |
+| `@taskflow/backend` (`27 suites`) | Unit, Supertest integration, E2E workflows, distributed reliability, security regression | 227 / 227 PASS | Uses `MongoMemoryReplSet` and `MiniRedisServer` on Windows host without Docker |
+| Backend Coverage (`src/**/*.ts` excl. CLI entrypoints) | Statements / Branches / Functions / Lines | 87.21% / 74.29% / 86.85% / 87.69% | `npm run test:coverage --workspace=backend` |
+
+### Milestone 8 Added Suites & Benchmark
+- **End-to-End Lifecycle (`backend/tests/e2e/e2e-workflow.test.ts`)**: Auth lifecycle, job submission/execution/persistence/WebSocket broadcast, retry exponential backoff, DLQ quarantine + redrive, cooperative `AbortSignal` cancellation.
+- **Distributed Reliability (`backend/tests/integration/distributed-reliability.test.ts`)**: Multi-worker concurrency lock exclusivity, Redis outage transactional outbox (`PENDING` -> `JobReconciliationService` recovery), pagination bounding.
+- **Security Regression (`backend/tests/integration/security-regression.test.ts`)**: Tampered/expired JWT rejection, deactivated account blocking, Viewer/Developer/Admin RBAC matrix, cross-user job isolation, log payload sanitization.
+- **Targeted Unit Suites**: `rate-limiter.test.ts`, `queue-service.test.ts`, `dlq-controller.test.ts`, `error-handler-and-controllers.test.ts`, `load-test.spec.ts`.
+- **Load Benchmark (`backend/tests/benchmarks/load-test.ts`)**: Recorded throughput & P50/P90/P95/P99 latencies across concurrency levels `1`, `5`, `10`, and `20`.
+- **CI Pipeline (`.github/workflows/ci.yml`)**: Automated lint, typecheck, shared/frontend tests, backend tests against Redis 7.2 + MongoDB 7.0 services, and production build.

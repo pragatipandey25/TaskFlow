@@ -79,7 +79,24 @@ export class JobService {
       scheduledAt: input.delayMs > 0 ? new Date(Date.now() + input.delayMs) : undefined,
     });
 
-    await jobDoc.save();
+    try {
+      await jobDoc.save();
+    } catch (saveErr: unknown) {
+      const errWithCode = saveErr as { code?: number };
+      if (errWithCode?.code === 11000 && idempotencyKey) {
+        const raceWinner = await JobModel.findOne({
+          idempotencyKey,
+          userId: new Types.ObjectId(userId),
+        });
+        if (raceWinner) {
+          logger.info(
+            `Concurrent race condition resolved: Returning existing job '${raceWinner.jobId}' for idempotencyKey '${idempotencyKey}'.`
+          );
+          return { job: raceWinner, isDuplicate: true };
+        }
+      }
+      throw saveErr;
+    }
 
     // Broadcast job:submitted event
     await eventPublisher.publishJobEvent(SocketEventName.JOB_SUBMITTED, {
@@ -169,14 +186,20 @@ export class JobService {
     const sortField = query.sortBy || 'createdAt';
     const sortOrder = query.order === 'asc' ? 1 : -1;
 
-    const [totalItems, jobs] = await Promise.all([
+    const [totalItems, rawJobs] = await Promise.all([
       JobModel.countDocuments(filter),
       JobModel.find(filter)
         .sort({ [sortField]: sortOrder })
         .skip(skip)
         .limit(limit)
-        .populate('userId', 'name email role'),
+        .populate('userId', 'name email role')
+        .lean(),
     ]);
+
+    const jobs = rawJobs.map((j) => ({
+      ...j,
+      id: String(j._id),
+    })) as unknown as IJobDocument[];
 
     const totalPages = Math.ceil(totalItems / limit) || 1;
 

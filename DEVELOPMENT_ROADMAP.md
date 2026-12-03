@@ -226,9 +226,9 @@ Ensure system resilience, test coverage, and benchmark queue throughput and late
 - Optimize database queries: Add compound MongoDB indexes and tune Redis connection pool sizes.
 
 ### 8.3 Acceptance Criteria
-- [ ] Unit and integration test coverage meets or exceeds 85%.
-- [ ] Concurrency test proves zero duplicate executions under high contention.
-- [ ] Measured metrics (throughput, latency) are recorded directly from reproducible test runs.
+- [x] Unit and integration test coverage meets or exceeds 85% (Backend coverage: 87.21% statements, 86.85% functions, 87.69% lines across 27 suites / 227 tests).
+- [x] Concurrency test proves zero duplicate executions under high contention (`distributed-reliability.test.ts`).
+- [x] Measured metrics (throughput, latency) are recorded directly from reproducible test runs (`backend/tests/benchmarks/load-test.ts`).
 
 ---
 

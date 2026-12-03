@@ -59,4 +59,10 @@ router.post(
   asyncHandler(JobController.retryJob)
 );
 
+router.post(
+  '/dlq/:id/redrive',
+  requireRole(UserRole.DEVELOPER, UserRole.ADMIN),
+  asyncHandler(JobController.retryJob)
+);
+
 export const jobRoutes = router;
