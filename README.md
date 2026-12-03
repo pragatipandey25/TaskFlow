@@ -192,8 +192,8 @@ TaskFlow/
 - **Verification Summary**:
   - Full TypeScript monorepo typecheck (`npm run typecheck`) and production build (`npm run build`) across `@taskflow/shared`, `@taskflow/backend`, and `@taskflow/frontend`: **0 errors**.
   - ESLint verification (`npm run lint`): **0 errors, 0 warnings**.
-  - Automated Jest test suites: **32 suites, 262 tests passed, 0 failed** (7 shared + 227 backend + 28 frontend).
-  - Backend test coverage (`npm run test:coverage --workspace=backend`): **87.21% statements, 86.85% functions, 87.69% lines**.
+  - Automated Jest test suites: **33 suites, 269 tests passed, 0 failed** (7 shared + 234 backend + 28 frontend).
+  - Backend test coverage (`npm run test:coverage --workspace=backend`): **89.07% statements, 77.86% branches, 87.25% functions, 89.46% lines**.
   - Reproducible load benchmark (`npm run benchmark:load --workspace=backend`), MongoDB compound/partial index optimizations, `.lean()` query projection, and `.github/workflows/ci.yml` CI pipeline configured.
 
 ---

@@ -156,8 +156,8 @@ npm run build
 | :--- | :--- | :--- | :--- |
 | `@taskflow/shared` (`1 suite`) | Core enums, FSM transitions, RBAC hierarchy | 7 / 7 PASS | `npm test --workspace=@taskflow/shared` |
 | `@taskflow/frontend` (`4 suites`) | Auth/RBAC, Job/DLQ client, Socket realtime, audit | 28 / 28 PASS | `npm test --workspace=@taskflow/frontend` |
-| `@taskflow/backend` (`27 suites`) | Unit, Supertest integration, E2E workflows, distributed reliability, security regression | 227 / 227 PASS | Uses `MongoMemoryReplSet` and `MiniRedisServer` on Windows host without Docker |
-| Backend Coverage (`src/**/*.ts` excl. CLI entrypoints) | Statements / Branches / Functions / Lines | 87.21% / 74.29% / 86.85% / 87.69% | `npm run test:coverage --workspace=backend` |
+| `@taskflow/backend` (`28 suites`) | Unit, Supertest integration, E2E workflows, distributed reliability, security regression, critical branch coverage | 234 / 234 PASS | Uses `MongoMemoryReplSet` and `MiniRedisServer` on Windows host without Docker |
+| Backend Coverage (`src/**/*.ts` excl. CLI entrypoints) | Statements / Branches / Functions / Lines | 89.07% / 77.86% / 87.25% / 89.46% | `npm run test:coverage --workspace=backend` |
 
 ### Milestone 8 Added Suites & Benchmark
 - **End-to-End Lifecycle (`backend/tests/e2e/e2e-workflow.test.ts`)**: Auth lifecycle, job submission/execution/persistence/WebSocket broadcast, retry exponential backoff, DLQ quarantine + redrive, cooperative `AbortSignal` cancellation.
@@ -166,3 +166,12 @@ npm run build
 - **Targeted Unit Suites**: `rate-limiter.test.ts`, `queue-service.test.ts`, `dlq-controller.test.ts`, `error-handler-and-controllers.test.ts`, `load-test.spec.ts`.
 - **Load Benchmark (`backend/tests/benchmarks/load-test.ts`)**: Recorded throughput & P50/P90/P95/P99 latencies across concurrency levels `1`, `5`, `10`, and `20`.
 - **CI Pipeline (`.github/workflows/ci.yml`)**: Automated lint, typecheck, shared/frontend tests, backend tests against Redis 7.2 + MongoDB 7.0 services, and production build.
+
+### Deferred Infrastructure Verification (NOT VERIFIED Locally)
+The following remain **`NOT VERIFIED`** in the local Windows environment (no Docker installed) and are tracked in `DEVELOPMENT_ROADMAP.md` Section 8.4:
+- Real Redis 7.2 and MongoDB 7.0 container testing
+- Real BullMQ worker execution and stalled-job recovery
+- Browser-based end-to-end testing
+- API throughput and resource benchmarks (HTTP RPS, CPU %, queue backlog)
+- Database before-and-after performance measurements
+- Remote GitHub Actions execution
