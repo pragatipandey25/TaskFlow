@@ -18,9 +18,9 @@
     "dev:backend": "npm run dev --workspace=backend",
     "dev:worker": "npm run dev:worker --workspace=backend",
     "dev:frontend": "npm run dev --workspace=frontend",
-    "docker:up": "docker compose -f infrastructure/docker-compose.yml up -d",
-    "docker:down": "docker compose -f infrastructure/docker-compose.yml down",
-    "docker:logs": "docker compose -f infrastructure/docker-compose.yml logs -f"
+    "docker:up": "docker compose --env-file .env -f infrastructure/docker-compose.yml up -d",
+    "docker:down": "docker compose --env-file .env -f infrastructure/docker-compose.yml down",
+    "docker:logs": "docker compose --env-file .env -f infrastructure/docker-compose.yml logs -f"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^7.18.0",

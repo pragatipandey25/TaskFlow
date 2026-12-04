@@ -291,8 +291,9 @@ Both `backend` and `worker` enforce `NODE_ENV=production` secret validation in [
 # Build images and start mongodb, redis, backend, worker, and frontend (reads root .env)
 docker compose up --build -d
 
-# Or using the infrastructure Compose file with explicit root .env
+# Or using the infrastructure Compose file / npm scripts with explicit root .env
 docker compose --env-file .env -f infrastructure/docker-compose.yml up --build -d
+npm run docker:up
 
 # Dynamically scale background BullMQ workers horizontally (e.g., 4 replicas)
 docker compose up --scale worker=4 -d
