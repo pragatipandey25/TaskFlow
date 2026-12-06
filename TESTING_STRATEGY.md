@@ -175,3 +175,55 @@ The following remain **`NOT VERIFIED`** in the local Windows environment (no Doc
 - API throughput and resource benchmarks (HTTP RPS, CPU %, queue backlog)
 - Database before-and-after performance measurements
 - Remote GitHub Actions execution
+
+---
+
+## 6. Milestone 9: APPROVED WITH DOCUMENTED LIMITATIONS (CLOSED)
+
+### Delivered Scope
+- Root `.dockerignore` and `.env` exclusion from Git and Docker build contexts.
+- Hardened multi-stage Dockerfiles (`infrastructure/docker/Dockerfile.backend`, `Dockerfile.worker`, `Dockerfile.frontend`).
+- Nginx SPA fallback, `/api/` reverse proxy, `/socket.io/` WebSocket proxy, security-header inheritance fixes (`location = /index.html`, `location /assets/`, `proxy_hide_header` on `/api/`), and cache policy (`infrastructure/docker/nginx.conf`).
+- Synchronized `docker-compose.yml` and `infrastructure/docker-compose.yml` with fail-fast `${JWT_SECRET:?...}` and `${JWT_REFRESH_SECRET:?...}` across `backend` and `worker`.
+- `.env.example`, `backend/.env.example`, and `frontend/.env.example` templates with secret-generation instructions, plus production secret-validation unit tests in `backend/tests/unit/env.config.test.ts`.
+- Explicit `--env-file .env` loading in root `package.json` `docker:*` scripts and updated `README.md` deployment guide.
+
+### Locally Executed Verification (Reported in M9 Completion Report)
+*(Executed locally without modifying application source logic during the final configuration fixes; static checks and in-memory tests do not substitute for live Docker runtime checks.)*
+
+| Check / Suite | Scope | Exit Code | Result |
+| :--- | :--- | :---: | :--- |
+| `npm test --workspace=@taskflow/shared` | Shared enums, FSM transitions, RBAC hierarchy | `0` | 1 suite, **7 tests passed** |
+| `npm test --workspace=backend` | Unit, Supertest integration, E2E, reliability, security, production env tests (`MongoMemoryReplSet` / `MiniRedisServer`) | `0` | 28 suites, **235 tests passed** |
+| `npm test --workspace=@taskflow/frontend` | Auth/RBAC, Job/DLQ client, Socket realtime, workflow audit | `0` | 4 suites, **28 tests passed** |
+| **Monorepo Test Total** | All 3 workspaces combined | `0` | **33 suites, 270 tests passed** |
+| `npm run lint` | Monorepo ESLint (`shared`, `backend`, `frontend`) | `0` | 0 errors, 0 warnings |
+| `npm run typecheck` | Monorepo TypeScript (`tsc --noEmit` / `tsc -b --noEmit`) | `0` | 0 errors |
+| `npm run build` | Monorepo production builds (`tsc` + `vite build`) | `0` | Clean build |
+| Secret Exclusion Checks | `git ls-files .env backend/.env frontend/.env` & `.dockerignore` inspection | `0` | `.env` excluded from Git and Docker contexts |
+
+### Preserved Limitations (`NOT VERIFIED`)
+- Actual Docker image builds and container startup (`docker compose up --build`).
+- `docker compose config` validation on a Docker-enabled host.
+- Nginx runtime API and Socket.io proxy behavior.
+- Scaling to four worker containers (`docker compose up --scale worker=4 -d`).
+- MongoDB and Redis volume persistence across container recreation (`mongo_data`, `redis_data`).
+- All six deferred Milestone 8 infrastructure/browser/load verification items listed above.
+
+---
+
+## 7. Proposed Milestone 10 Verification Strategy (NOT STARTED)
+
+Milestone 10 (**Production Deployment, End-to-End Validation & Operational Reliability**) is proposed to transition TaskFlow verification from in-memory test doubles (`MongoMemoryReplSet`, `MiniRedisServer`, mocked `BullJob`, and mocked Jest frontend tests) to full containerized and browser-verified execution.
+
+### Verification Layers & Tooling Distinction
+
+| Verification Layer | Current Local State (`M8–M9`) | Proposed Milestone 10 Scope (`NOT VERIFIED`) | Additional Tooling / Prerequisites |
+| :--- | :--- | :--- | :--- |
+| **Container Build & Orchestration** | Static Dockerfile, Nginx & Compose inspection only (`docker` absent locally) | Run `docker compose config`, `docker compose up --build`, health checks, non-root `USER node` checks, Nginx `/api/` + `/socket.io/` + cache/security header runtime checks | Docker-enabled host / Compose v2 |
+| **Distributed Workers & Recovery** | In-process `workerManager.processJob(mockBullJob)` & mocked `queueService` | Scale `--scale worker=4`, run real Redis 7.2 BullMQ workers, test `backend` restart, `SIGKILL` worker stalled-job recovery, and `mongo_data` / `redis_data` volume persistence | Real MongoDB 7.0 & Redis 7.2 containers |
+| **Browser End-to-End (E2E)** | 4 mocked Jest unit/service suites in `frontend/src/__tests__/` (28 tests) | Real browser automation covering registration/login, RBAC, job submit/cancel, retry/DLQ redrive, live Socket.io updates, and reconnect recovery via Nginx | **Proposed:** Playwright (or Cypress) added in M10 |
+| **HTTP & Resource Load Testing** | Custom `perf_hooks` worker loop (`load-test.ts`) against `MongoMemoryReplSet` | Concurrent HTTP `POST /api/jobs` + multi-worker queue runs recording RPS, JPS, P50/P95/P99, queue backlog, `docker stats` CPU/RAM, and comparable DB index/query measurements | **Proposed:** `autocannon` (or equivalent) + `docker stats` |
+| **CI/CD Pipeline** | Local `.github/workflows/ci.yml` inspected; local npm checks passed | Remote GitHub Actions run confirming lint, typecheck, tests, build, and optional Docker build/Compose validation | GitHub repository push & Actions runner access |
+
+*All Milestone 10 verification items remain **`NOT STARTED` / `NOT VERIFIED`** pending formal Milestone 10 authorization.*

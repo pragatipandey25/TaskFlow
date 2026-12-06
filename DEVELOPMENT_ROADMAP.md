@@ -24,6 +24,7 @@ gantt
     section Quality & Production
     Milestone 8: Testing & Load Optimization      :m8, 7, 8
     Milestone 9: Dockerization & Orchestration    :m9, 8, 9
+    Milestone 10: Prod Deployment & Validation    :m10, 9, 10
 ```
 
 ---
@@ -245,24 +246,131 @@ The following items remain **`NOT VERIFIED`** due to the absence of Docker on th
 
 ---
 
-## Milestone 9: Dockerization, Orchestration & Production Readiness
+## Milestone 9: Dockerization, Orchestration & Production Readiness — APPROVED WITH DOCUMENTED LIMITATIONS (CLOSED)
 
 ### 9.1 Objectives
 Containerize all components and configure multi-service orchestration with health checks, fail-fast secret validation, and volume persistence.
 
-### 9.2 Key Engineering Deliverables
-- Author root `.dockerignore` and multi-stage Dockerfiles (`infrastructure/docker/`):
-  - `infrastructure/docker/Dockerfile.backend`: Lightweight Node.js 20 Alpine multi-stage image for Express API & Socket.io (`npm ci --omit=dev`, `tini`, non-root `USER node`, `/api/health` `HEALTHCHECK`).
-  - `infrastructure/docker/Dockerfile.worker`: Optimized BullMQ background worker container (`npm ci --omit=dev`, `tini`, non-root `USER node`).
-  - `infrastructure/docker/Dockerfile.frontend`: Multi-stage Vite SPA build served via `nginx:alpine` with `infrastructure/docker/nginx.conf` proxying `/api/` and `/socket.io/` (WebSocket upgrades) to `backend:5000`.
-- Author synchronized Compose orchestration (`docker-compose.yml` & `infrastructure/docker-compose.yml`):
-  - Services: `mongodb`, `redis`, `backend`, `worker` (scalable, no fixed `container_name` or host ports), `frontend`.
-  - Health checks: Configured for MongoDB (`mongosh`), Redis (`redis-cli ping`), Backend API (`/api/health`), and Frontend (`wget`), with `service_healthy` startup dependencies.
-  - Fail-fast secret validation: Required `${JWT_SECRET:?...}` and `${JWT_REFRESH_SECRET:?...}` (>= 32 chars enforced by `env.config.ts`) passed to both `backend` and `worker` with zero hardcoded production secrets.
-  - Persistent volume definitions (`mongo_data`, `redis_data`) for MongoDB and Redis data.
-- Provide `.env.example`, `backend/.env.example`, `frontend/.env.example`, and production README operational deployment guide.
+### 9.2 Completed Engineering Deliverables
+- **`.dockerignore` & Environment-File Exclusion:** Created root `.dockerignore` excluding `node_modules`, `dist`, `coverage`, and `.env` / `.env.*` files (preserving `*.example`) from Docker build contexts while `.gitignore` keeps `.env` files untracked.
+- **Hardened Multi-Stage Dockerfiles (`infrastructure/docker/`):**
+  - `infrastructure/docker/Dockerfile.backend`: Node.js 20 Alpine multi-stage image (`builder`, `prod-deps`, `runner`) using `npm ci --omit=dev --workspace=shared --workspace=backend`, `tini` entrypoint, non-root `USER node`, and `/api/health` `HEALTHCHECK`.
+  - `infrastructure/docker/Dockerfile.worker`: BullMQ background worker container (`npm ci --omit=dev --workspace=shared --workspace=backend`, `tini`, non-root `USER node`).
+  - `infrastructure/docker/Dockerfile.frontend`: Multi-stage Vite SPA build (`npm ci --workspace=shared --workspace=frontend`) served via `nginx:alpine` with `wget` `HEALTHCHECK`.
+- **Nginx Reverse Proxy, Security Headers & Cache Policy (`infrastructure/docker/nginx.conf`):**
+  - Configured SPA fallback (`try_files $uri $uri/ /index.html`), `/api/` reverse proxy (with `proxy_hide_header` preventing Express `helmet()` duplicates), and `/socket.io/` WebSocket proxy (`Upgrade`, `Connection "upgrade"`, `86400s` timeouts).
+  - Configured `location = /index.html` (`Cache-Control: no-cache`) and `location /assets/` (`Cache-Control: public, max-age=31536000, immutable`) with explicit `X-Frame-Options`, `X-Content-Type-Options`, and `Referrer-Policy` headers in both locations to prevent header inheritance loss or duplicates.
+- **Synchronized Compose Orchestration (`docker-compose.yml` & `infrastructure/docker-compose.yml`):**
+  - Services: `mongodb`, `redis`, `backend`, `worker` (scalable, no `container_name` or host ports), `frontend`, bridge network `taskflow-network`, and named persistent volumes `mongo_data` & `redis_data`.
+  - Health checks for `mongodb` (`mongosh`), `redis` (`redis-cli ping`), `backend` (`/api/health`), and `frontend` (`wget`), with `service_healthy` startup dependencies.
+- **Fail-Fast Production JWT Secrets & Env Templates:**
+  - Required `${JWT_SECRET:?...}` and `${JWT_REFRESH_SECRET:?...}` passed consistently to both `backend` and `worker` with zero hardcoded production secrets, backed by `env.config.ts` `>= 32`-char production validation and unit tests in `backend/tests/unit/env.config.test.ts`.
+  - Created `.env.example`, `backend/.env.example`, and `frontend/.env.example` with placeholders and secret-generation instructions (`openssl rand -hex 32` / `crypto.randomBytes(32)`).
+- **Root `.env` Loading in Docker npm Scripts & Documentation:**
+  - Updated `docker:up`, `docker:down`, and `docker:logs` in root `package.json` to pass `--env-file .env` with `-f infrastructure/docker-compose.yml`.
+  - Updated `README.md` with accurate repository paths, deployment steps, and operational guide.
 
-### 9.3 Acceptance Criteria (Live Docker Verification Pending on Docker-Enabled Host)
-- [ ] Complete system starts reliably with a single command: `docker compose up --build` (`NOT VERIFIED` locally — `docker` CLI unavailable on Windows host).
-- [ ] Scaling workers dynamically works seamlessly: `docker compose up --scale worker=4 -d` (`NOT VERIFIED` locally).
-- [ ] Data persists safely across container stops and restarts (`NOT VERIFIED` locally).
+### 9.3 Locally Executed Verification (Reported in M9 Completion Report)
+The following local static, build, secret-exclusion, and unit/integration checks executed with exit code `0` after the final configuration fixes (no application source logic was modified during the final configuration fixes):
+- [x] `@taskflow/shared`: 1 suite, 7 tests passed (`npm test --workspace=@taskflow/shared`, exit `0`).
+- [x] `@taskflow/backend`: 28 suites, 235 tests passed (`npm test --workspace=backend`, exit `0`; uses `MongoMemoryReplSet` & `MiniRedisServer`).
+- [x] `@taskflow/frontend`: 4 suites, 28 tests passed (`npm test --workspace=@taskflow/frontend`, exit `0`).
+- [x] Monorepo Total: **33 suites, 270 tests passed**, 0 failed, 0 skipped.
+- [x] `npm run lint`: exit `0`.
+- [x] `npm run typecheck`: exit `0`.
+- [x] `npm run build`: exit `0`.
+- [x] Git and Docker environment-secret exclusion checks passed (`git ls-files .env backend/.env frontend/.env` empty; `.dockerignore` excludes `.env` / `**/.env`).
+
+### 9.4 Outstanding Limitations & Deployment-Readiness Checklist (NOT VERIFIED)
+Docker CLI is absent on the local Windows host; static inspection is **not** runtime verification. The following items remain **`NOT VERIFIED`** and must pass on a Docker-enabled host or CI runner:
+- [ ] **Actual Docker image builds and container startup** (`docker compose up --build` — `NOT VERIFIED`).
+- [ ] **`docker compose config` validation on a Docker-enabled host** (`NOT VERIFIED`).
+- [ ] **Nginx runtime API and Socket.io proxy behavior** (`NOT VERIFIED`).
+- [ ] **Scaling to four worker containers** (`docker compose up --scale worker=4 -d` — `NOT VERIFIED`).
+- [ ] **MongoDB and Redis volume persistence across container recreation** (`mongo_data`, `redis_data` — `NOT VERIFIED`).
+- [ ] **All six deferred Milestone 8 items** tracked in Section 8.4 (`NOT VERIFIED`: real Redis 7.2 & MongoDB 7.0 container testing, real BullMQ worker execution & stalled-job recovery, browser-based E2E testing, API throughput & resource benchmarks, database before-and-after performance measurements, and remote GitHub Actions execution).
+
+---
+
+## Milestone 10: Production Deployment, End-to-End Validation & Operational Reliability — PROPOSED (NOT STARTED)
+
+### 10.1 Objective
+Validate TaskFlow as a complete distributed application in a real Dockerized deployment environment. The objective is to close all outstanding infrastructure, concurrency, recovery, browser end-to-end, performance, CI/CD, and security verification gaps carried forward from Milestones 8 and 9, establish reproducible operational evidence, and verify system reliability under realistic operating conditions without introducing unnecessary new application features.
+
+### 10.2 Key Engineering & Verification Deliverables
+
+#### Phase 10.1 — Real Docker Deployment
+- Build all three multi-stage Docker images (`infrastructure/docker/Dockerfile.backend`, `infrastructure/docker/Dockerfile.worker`, `infrastructure/docker/Dockerfile.frontend`) on a Docker-enabled host.
+- Validate both root `docker-compose.yml` and `infrastructure/docker-compose.yml` (`docker compose config`) including fail-fast `${JWT_SECRET:?...}` / `${JWT_REFRESH_SECRET:?...}` rejection when unset or empty.
+- Start `mongodb` (MongoDB 7.0), `redis` (Redis 7.2), `backend`, `worker`, and `frontend` containers cleanly using `npm run docker:up` / `docker compose up --build`.
+- Verify all container health checks (`mongosh`, `redis-cli ping`, `/api/health`, Nginx `wget`) and `service_healthy` startup ordering.
+- Verify Nginx (`/api/` REST proxy, `/socket.io/` WebSocket upgrade proxy, `no-cache` on `/index.html`, `public, max-age=31536000, immutable` on `/assets/`, non-duplicated security headers).
+- Confirm non-root `USER node` runtime execution (`backend`, `worker`), `tini` signal handling, and `NODE_ENV=production` secret validation.
+
+#### Phase 10.2 — Distributed Worker Verification
+- Scale and run multiple concurrent worker containers (`docker compose up --scale worker=4 -d`).
+- Execute real BullMQ `Worker` consumption from Redis 7.2 across multiple worker processes (distinct from in-process `mockBullJob` unit/integration tests).
+- Verify concurrency boundaries, queue isolation, idempotency duplicate-processing protections, and job ownership enforcement across workers.
+- Capture live worker heartbeat, queue depth, and Redis Pub/Sub Socket.io telemetry across all replicas.
+
+#### Phase 10.3 — Failure Recovery and Persistence
+- Restart the `backend` API container while jobs are queued or actively processing and verify continuity and WebSocket client reconnection.
+- Terminate a `worker` container unexpectedly (`SIGKILL` / `docker kill`) mid-job and verify BullMQ lock expiration (`WORKER_LOCK_DURATION_MS`) and stalled-job recovery (`WORKER_STALLED_INTERVAL_MS`) by surviving workers without duplicate completion.
+- Verify retry exponential backoff transitions and Dead-Letter Queue quarantine/redrive against real Redis 7.2 + MongoDB 7.0.
+- Verify MongoDB (`mongo_data`) and Redis (`redis_data` AOF) data persistence across `docker compose down` and `docker compose up`.
+- Test transient Redis and MongoDB outage/recovery behavior (`JobReconciliationService` outbox sweep and health readiness `/api/health/ready` transitions).
+
+#### Phase 10.4 — Browser End-to-End Testing *(Proposed Tooling Dependency: Playwright or Cypress)*
+- Install and configure a real browser automation suite (proposed: Playwright, as no browser E2E runner currently exists in the repository) targeting the containerized frontend served behind Nginx (`http://localhost`).
+- Validate full user workflows in a real browser (distinguished from API Supertest and mocked Jest frontend tests):
+  - Registration and login (including HttpOnly refresh cookie flow).
+  - Role-based access control (`viewer`, `developer`, `admin` UI and API enforcement).
+  - Job submission and real-time status progression.
+  - Job cancellation (queued and in-flight cooperative cancellation).
+  - Failure retry inspection and single/bulk DLQ redrive.
+  - Live Socket.io progress/status updates and dashboard state recovery after WebSocket disconnect/reconnect.
+
+#### Phase 10.5 — Performance and Load Verification *(Proposed Tooling Dependency: Autocannon + Container Stats)*
+- Run reproducible concurrent HTTP API ingestion tests (proposed: `autocannon` or equivalent HTTP load generator, as `backend/tests/benchmarks/load-test.ts` currently bypasses Express and Redis) alongside multi-worker BullMQ execution.
+- Measure and record API requests/sec (RPS), completed jobs/sec (JPS), and P50 / P95 / P99 latencies across HTTP ingestion and end-to-end job execution.
+- Record Redis queue backlog behavior, worker concurrency scaling (`1`, `2`, `4` containers), and container CPU/memory utilization (`docker stats`), plus comparable before-and-after MongoDB query/index latency/`.explain('executionStats')` baselines where applicable.
+- Document exact hardware, container specs, test duration, and workload parameters without extrapolating unmeasured baselines.
+
+#### Phase 10.6 — CI/CD Verification
+- Inspect `.github/workflows/ci.yml` and verify actual remote GitHub Actions workflow execution on repository push/PR (distinguishing local configuration inspection from executed remote CI runs).
+- Confirm automated execution of ESLint, TypeScript typecheck, shared/frontend tests, backend tests, and monorepo build stages.
+- Evaluate/add Docker Compose validation (`docker compose config`) and Docker image build verification in CI where GitHub-hosted runner capabilities permit.
+
+#### Phase 10.7 — Final Security and Production-Readiness Audit
+- Review `.env`, production secret configuration, CORS origin settings, and fail-fast startup behavior across `backend` and `worker`.
+- Verify container privileges (`USER node`), exposed ports, and internal bridge network boundaries (`taskflow-network`).
+- Inspect live container logs (`backend`, `worker`, `frontend`) for accidental secret/token/password exposure.
+- Verify health checks, `unless-stopped` restart policies, and graceful `SIGTERM` shutdown behavior.
+- Produce a final production-readiness verification report summarizing all measured evidence and any remaining operational risks.
+
+### 10.3 Measurable Acceptance Criteria (`NOT VERIFIED` — Milestone Not Started)
+*(Note: Numeric throughput/latency targets below are proposed verification gates separate from previously measured local in-memory baselines of `18.54`–`218.89 JPS`.)*
+- [ ] **10.1 Container Deployment:** All 5 services (`mongodb`, `redis`, `backend`, `worker`, `frontend`) build with exit code `0`, pass `docker compose config`, reach `healthy` status, and fail fast when `JWT_SECRET` or `JWT_REFRESH_SECRET` is missing or `< 32` chars.
+- [ ] **10.1 Proxy & Privileges:** `curl`/browser requests through port `80` verify `/api/` and `/socket.io/` WebSocket upgrades succeed, `/index.html` serves `Cache-Control: no-cache`, `/assets/` serves `public, max-age=31536000, immutable` with all 3 security headers, and `id` inside `backend`/`worker` containers confirms non-root `node` user.
+- [ ] **10.2 Multi-Worker Execution:** `docker compose up --scale worker=4 -d` processes a multi-job batch through real Redis 7.2 BullMQ workers with **0 duplicate `JobExecution` completions** and live heartbeat telemetry recorded for all 4 worker instances.
+- [ ] **10.3 Recovery & Persistence:** Abruptly terminating 1 active worker container (`docker kill -s SIGKILL`) results in stalled-job recovery and completion by a surviving worker; `docker compose down && docker compose up -d` retains **100% of seeded MongoDB jobs/users and Redis state**.
+- [ ] **10.4 Browser E2E:** All 7 documented browser workflows (registration/login, RBAC, submission, cancellation, retry/DLQ redrive, live Socket.io updates, reconnect recovery) pass end-to-end against the live Docker stack in an automated browser test run.
+- [ ] **10.5 Load & Database Baselines:** Reproducible HTTP + queue load reports record RPS, JPS, P50/P95/P99 latency, queue backlog, CPU/RSS metrics, and **0% unintended `5xx` errors or lost jobs** under target sustained concurrency, plus captured MongoDB `.explain('executionStats')` / query timing comparisons (proposed target gates; actual values must be measured cleanly).
+- [ ] **10.6 CI/CD Pipeline:** All configured stages in `.github/workflows/ci.yml` complete cleanly with green status on a remote GitHub Actions run (or explicitly documented runner limitations if Docker/E2E stages are gated).
+- [ ] **10.7 Security Audit:** Zero secrets found in container logs, tracked Git files, or Docker image layers; final production-readiness sign-off report records every check as `PASS`, `FAIL`, or `NOT VERIFIED`.
+
+### 10.4 Dependencies & Carried-Forward Limitations (`NOT VERIFIED`)
+Milestone 10 depends on **Milestones 1–9** (with Milestones 8 and 9 formally closed as `APPROVED WITH DOCUMENTED LIMITATIONS`) and explicitly carries forward every unverified deployment-readiness gate until proven in a real Docker/CI environment:
+1. Real Docker image builds, `docker compose config`, container startup, and Nginx runtime proxy verification (from M9 Section 9.4).
+2. Real Redis 7.2 and MongoDB 7.0 container testing (from M8 Section 8.4).
+3. Real BullMQ multi-worker execution (`--scale worker=4`) and `SIGKILL` stalled-job recovery (from M8 Section 8.4 & M9 Section 9.4).
+4. MongoDB (`mongo_data`) and Redis (`redis_data`) volume persistence across container recreation (from M9 Section 9.4).
+5. Real browser-based end-to-end testing across the React SPA, Nginx, API, and Socket.io (from M8 Section 8.4).
+6. HTTP API throughput (`autocannon`), container CPU/memory utilization, queue backlog benchmarks, and database before-and-after query/index measurements (from M8 Section 8.4).
+7. Actual remote GitHub Actions workflow execution (from M8 Section 8.4).
+
+### 10.5 Tooling & Environment Prerequisites (Proposed Additions)
+- **Docker-Enabled Host:** Linux/WSL2/CI host with Docker Engine and Compose v2 installed (`docker` CLI is unavailable in the local Windows build environment).
+- **Browser Automation Framework (Proposed):** Adding Playwright (or Cypress) devDependencies and E2E specs (not currently installed).
+- **HTTP Load Generator (Proposed):** Adding `autocannon` (or external `k6`/`autocannon` CLI) to benchmark HTTP API ingestion alongside container resource monitoring (`docker stats`).
+- **CI Enhancement (Proposed):** Optional Compose validation / Docker build check job in `.github/workflows/ci.yml` if M10 authorizes CI updates.

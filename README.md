@@ -127,7 +127,7 @@ All architectural specifications, designs, schemas, and roadmaps are split into 
 | [**SYSTEM_DESIGN.md**](./SYSTEM_DESIGN.md) | Distributed systems deep-dive: atomic processing, concurrency, idempotency, failure modes, heartbeat watchdogs, and graceful shutdowns. |
 | [**DATABASE_SCHEMA.md**](./DATABASE_SCHEMA.md) | Full Mongoose schemas, TypeScript interfaces, indices, validation rules, and the Redis-vs-MongoDB state segregation matrix. |
 | [**API_DOCUMENTATION.md**](./API_DOCUMENTATION.md) | Complete OpenAPI-style REST endpoints, request/response payloads, validation rules, RBAC policies, and RFC 7807 error codes. |
-| [**DEVELOPMENT_ROADMAP.md**](./DEVELOPMENT_ROADMAP.md) | 9 phased development milestones, engineering deliverables, verification gates, and acceptance checklists. |
+| [**DEVELOPMENT_ROADMAP.md**](./DEVELOPMENT_ROADMAP.md) | 10 phased development milestones (Milestones 1–9 closed; Milestone 10 proposed/not started), deliverables, and acceptance checklists. |
 | [**TESTING_STRATEGY.md**](./TESTING_STRATEGY.md) | Comprehensive test pyramid: Unit, Integration, Concurrency & Race Condition, Chaos/Crash, and Performance testing plans. |
 
 ---
