@@ -292,7 +292,7 @@ Docker CLI is absent on the local Windows host; static inspection is **not** run
 
 ---
 
-## Milestone 10: Production Deployment, End-to-End Validation & Operational Reliability — PROPOSED (NOT STARTED)
+## Milestone 10: Production Deployment, End-to-End Validation & Operational Reliability — IN PROGRESS (PHASE 10.1 BLOCKED ON DOCKER HOST; PHASES 10.2–10.7 NOT STARTED)
 
 ### 10.1 Objective
 Validate TaskFlow as a complete distributed application in a real Dockerized deployment environment. The objective is to close all outstanding infrastructure, concurrency, recovery, browser end-to-end, performance, CI/CD, and security verification gaps carried forward from Milestones 8 and 9, establish reproducible operational evidence, and verify system reliability under realistic operating conditions without introducing unnecessary new application features.
@@ -306,6 +306,9 @@ Validate TaskFlow as a complete distributed application in a real Dockerized dep
 - Verify Compose health checks (`mongodb` `mongosh`, `redis` `redis-cli ping`, `backend` `/api/health`, `frontend` Nginx `wget`) and `service_healthy` startup ordering, along with `worker` active registration.
 - Verify Nginx (`/api/` REST proxy, `/socket.io/` WebSocket upgrade proxy, `no-cache` on `/index.html`, `public, max-age=31536000, immutable` on `/assets/`, non-duplicated security headers).
 - Confirm non-root `USER node` runtime execution (`backend`, `worker`), `tini` signal handling, and `NODE_ENV=production` secret validation.
+- **Phase 10.1 Execution Status (`PASS` non-Docker / `NOT VERIFIED` Docker runtime):**
+  - `PASS` (Static & Non-Docker): Both Compose files, all 3 Dockerfiles, `nginx.conf`, `.dockerignore`, `.env` Git exclusion, `validateEnv` production secret enforcement (`>= 32` chars), `npm run lint`, `npm run typecheck`, `npm run build`, and `33/33` monorepo test suites (`270/270` tests) passed with exit `0`.
+  - `NOT VERIFIED` (Docker Unavailable on Host): `docker` CLI is not installed on this Windows host (`CommandNotFoundException`); image builds, `docker compose config`, container startup, service health checks, worker registration, Nginx/API/Socket.io runtime proxying, and in-container `id`/`tini` runtime checks remain unexecuted.
 
 #### Phase 10.2 — Distributed Worker Verification
 - Scale and run multiple concurrent worker containers (`docker compose up --scale worker=4 -d`).

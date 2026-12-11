@@ -212,9 +212,9 @@ The following remain **`NOT VERIFIED`** in the local Windows environment (no Doc
 
 ---
 
-## 7. Proposed Milestone 10 Verification Strategy (NOT STARTED)
+## 7. Milestone 10 Verification Strategy (PHASE 10.1 STATIC PASS / DOCKER RUNTIME NOT VERIFIED; PHASES 10.2–10.7 NOT STARTED)
 
-Milestone 10 (**Production Deployment, End-to-End Validation & Operational Reliability**) is proposed to transition TaskFlow verification from in-memory test doubles (`MongoMemoryReplSet`, `MiniRedisServer`, mocked `BullJob`, and mocked Jest frontend tests) to full containerized and browser-verified execution.
+Milestone 10 (**Production Deployment, End-to-End Validation & Operational Reliability**) transitions TaskFlow verification from in-memory test doubles (`MongoMemoryReplSet`, `MiniRedisServer`, mocked `BullJob`, and mocked Jest frontend tests) to full containerized and browser-verified execution. In Phase 10.1 local checks, static configuration inspection, `env.config.test.ts` production secret validation, `.env` exclusion checks, `lint`, `typecheck`, `build`, and `33/33` test suites (`270/270` tests) recorded `PASS`, while all live Docker build, Compose, container health, and Nginx runtime checks remain `NOT VERIFIED` due to `docker` CLI unavailability on the local Windows host.
 
 ### Verification Layers & Tooling Distinction
 
