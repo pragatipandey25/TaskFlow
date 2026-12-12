@@ -124,3 +124,86 @@ jobs:
 
       - name: Build All Workspaces
         run: npm run build
+
+  docker-validation:
+    name: Docker Compose & Runtime Verification
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Fail-Fast Missing JWT Secrets
+        run: |
+          if docker compose -f docker-compose.yml config >/dev/null 2>&1; then
+            echo "ERROR: Root docker-compose.yml accepted missing JWT secrets"
+            exit 1
+          fi
+          if docker compose -f infrastructure/docker-compose.yml config >/dev/null 2>&1; then
+            echo "ERROR: infrastructure/docker-compose.yml accepted missing JWT secrets"
+            exit 1
+          fi
+          echo "PASS: Both Compose configurations rejected missing JWT secrets."
+
+      - name: Validate Both Compose Configurations
+        run: |
+          grep -vE '^(JWT_SECRET|JWT_REFRESH_SECRET)=' .env.example > .env
+          {
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo "JWT_REFRESH_SECRET=$(openssl rand -hex 32)"
+          } >> .env
+          docker compose -f docker-compose.yml --env-file .env config -q
+          docker compose --env-file .env -f infrastructure/docker-compose.yml config -q
+
+      - name: Build Custom Docker Images
+        run: docker compose -f docker-compose.yml --env-file .env build
+
+      - name: Start Compose Stack and Verify Health & Nginx Proxies
+        run: |
+          docker compose -f docker-compose.yml --env-file .env up -d --wait
+          docker compose -f docker-compose.yml --env-file .env ps
+
+          # Verify non-root runtime user in backend and worker containers
+          BACKEND_UID=$(docker compose -f docker-compose.yml --env-file .env exec -T backend id -u)
+          WORKER_UID=$(docker compose -f docker-compose.yml --env-file .env exec -T worker id -u)
+          test "$BACKEND_UID" = "1000"
+          test "$WORKER_UID" = "1000"
+
+          # Verify Nginx SPA, cache headers, security headers, API proxy, and Socket.io proxy
+          curl -fsS http://127.0.0.1/ >/dev/null
+          INDEX_HEADERS=$(curl -fsSI http://127.0.0.1/index.html)
+          echo "$INDEX_HEADERS" | grep -qi "Cache-Control: no-cache"
+          echo "$INDEX_HEADERS" | grep -qi "X-Frame-Options: SAMEORIGIN"
+          echo "$INDEX_HEADERS" | grep -qi "X-Content-Type-Options: nosniff"
+          echo "$INDEX_HEADERS" | grep -qi "Referrer-Policy: strict-origin-when-cross-origin"
+
+          ASSET_PATH=$(curl -fsS http://127.0.0.1/index.html | grep -oE '/assets/[^"]+\.js' | head -n1)
+          test -n "$ASSET_PATH"
+          ASSET_HEADERS=$(curl -fsSI "http://127.0.0.1${ASSET_PATH}")
+          echo "$ASSET_HEADERS" | grep -qi "Cache-Control: public, max-age=31536000, immutable"
+          echo "$ASSET_HEADERS" | grep -qi "X-Frame-Options: SAMEORIGIN"
+
+          curl -fsS http://127.0.0.1/api/health | grep -q '"success":true'
+          curl -fsS http://127.0.0.1/api/health/ready | grep -q '"status":"healthy"'
+
+          SOCKET_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1/socket.io/?EIO=4&transport=polling")
+          echo "Socket.io polling probe HTTP status: $SOCKET_CODE"
+          test "$SOCKET_CODE" = "200" -o "$SOCKET_CODE" = "400"
+
+          # Verify worker registered cleanly without printing secrets
+          for i in 1 2 3 4 5; do
+            if docker compose -f docker-compose.yml --env-file .env logs --tail=50 worker | grep -q "Worker runtime initialized"; then
+              break
+            fi
+            if [ "$i" = "5" ]; then
+              echo "ERROR: Worker startup log not found"
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Teardown Compose Stack and Ephemeral Env
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml --env-file .env down -v || true
+          rm -f .env
