@@ -213,7 +213,22 @@ export class DlqService {
     const previousStatus = job.status;
     const previousAttempts = job.attemptsMade;
 
-    // Atomically claim redrive transition (prevents concurrent redrives from racing!)
+    // Persist audit log alongside the atomic claim before BullMQ dispatch
+    const redriveLog = {
+      attemptNumber: (job.executions?.length || 0) + 1,
+      workerId: 'dlq-redrive-controller',
+      status: 'PROCESSING' as const,
+      startedAt: new Date().toISOString(),
+      logs: [
+        {
+          timestamp: new Date().toISOString(),
+          level: 'info' as const,
+          message: `Job redriven manually from ${previousStatus} by operator '${operatorUserId}'`,
+        },
+      ],
+    };
+
+    // Atomically claim redrive transition and record audit log before queueing
     const claimedJob = await JobModel.findOneAndUpdate(
       {
         _id: job._id,
@@ -233,6 +248,9 @@ export class DlqService {
           cancelledAt: 1,
           scheduledAt: 1,
           claimToken: 1,
+        },
+        $push: {
+          executions: redriveLog,
         },
       },
       { new: true }
@@ -261,37 +279,29 @@ export class DlqService {
       logger.warn(`Could not remove stale BullMQ job before redrive:`, removeErr);
     }
 
-    // Append audit log to execution history
-    const redriveLog = {
-      attemptNumber: (claimedJob.executions.length || 0) + 1,
-      workerId: 'dlq-redrive-controller',
-      status: 'PROCESSING' as const,
-      startedAt: new Date().toISOString(),
-      logs: [
-        {
-          timestamp: new Date().toISOString(),
-          level: 'info' as const,
-          message: `Job redriven manually from ${previousStatus} by operator '${operatorUserId}'`,
-        },
-      ],
-    };
-    claimedJob.executions.push(redriveLog);
-
-    // Re-dispatch into primary BullMQ queue with atomic state rollback on Redis interruption
+    // Re-dispatch into primary BullMQ queue; never perform a stale full-document .save() afterwards
+    let bullJobId: string;
     try {
-      const bullJobId = await queueService.addJob(claimedJob);
-      claimedJob.bullJobId = bullJobId;
-      await claimedJob.save();
+      bullJobId = await queueService.addJob(claimedJob);
     } catch (redisErr) {
-      // Revert MongoDB status back to previous dead-letter/failed state to preserve consistency
-      claimedJob.status = previousStatus;
-      claimedJob.attemptsMade = previousAttempts;
-      claimedJob.failedAt = new Date();
-      claimedJob.error = {
-        message: `Redrive failed due to queue infrastructure error: ${(redisErr as Error).message}`,
-        failedAt: new Date(),
-      };
-      await claimedJob.save();
+      // Revert MongoDB status conditionally to preserve consistency if Redis enqueue failed
+      await JobModel.findOneAndUpdate(
+        {
+          _id: claimedJob._id,
+          status: JobStatus.QUEUED,
+        },
+        {
+          $set: {
+            status: previousStatus,
+            attemptsMade: previousAttempts,
+            failedAt: new Date(),
+            error: {
+              message: `Redrive failed due to queue infrastructure error: ${(redisErr as Error).message}`,
+              failedAt: new Date(),
+            },
+          },
+        }
+      );
       logger.error(
         `Redis failure during redrive of job '${claimedJob.jobId}'. State restored to ${previousStatus}:`,
         redisErr
@@ -303,20 +313,29 @@ export class DlqService {
       );
     }
 
-    // Publish job:queued event on successful redrive
-    await eventPublisher.publishJobEvent(SocketEventName.JOB_QUEUED, {
-      jobId: claimedJob.jobId,
-      userId: jobOwnerId,
-      queueName: claimedJob.queueName,
-      type: claimedJob.type,
-      status: JobStatus.QUEUED,
-      priority: claimedJob.priority,
-      attemptsMade: 0,
-      maxAttempts: claimedJob.maxAttempts,
-    });
+    // Conditionally backfill bullJobId only without overwriting worker-advanced status/attempts/executions
+    await JobModel.updateOne(
+      { _id: claimedJob._id },
+      { $set: { bullJobId } }
+    );
+    const updatedJob = (await JobModel.findById(claimedJob._id)) || claimedJob;
 
-    logger.info(`Job '${claimedJob.jobId}' successfully redriven into queue '${claimedJob.queueName}' by operator '${operatorUserId}'.`);
-    return claimedJob;
+    // Publish job:queued only if the job has not already been advanced by a fast worker
+    if (updatedJob.status === JobStatus.QUEUED) {
+      await eventPublisher.publishJobEvent(SocketEventName.JOB_QUEUED, {
+        jobId: updatedJob.jobId,
+        userId: jobOwnerId,
+        queueName: updatedJob.queueName,
+        type: updatedJob.type,
+        status: JobStatus.QUEUED,
+        priority: updatedJob.priority,
+        attemptsMade: 0,
+        maxAttempts: updatedJob.maxAttempts,
+      });
+    }
+
+    logger.info(`Job '${updatedJob.jobId}' successfully redriven into queue '${updatedJob.queueName}' by operator '${operatorUserId}'.`);
+    return updatedJob;
   }
 
   /**
