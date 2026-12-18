@@ -4,6 +4,7 @@ import { env } from './config/env.config.js';
 import { logger } from './core/logging/logger.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { disconnectRedis } from './config/redis.js';
+import { queueService } from './core/queue/queue.service.js';
 import { socketServer } from './core/socket/socket.server.js';
 
 async function bootstrap(): Promise<void> {
@@ -38,6 +39,7 @@ async function bootstrap(): Promise<void> {
       logger.info('HTTP server closed');
       try {
         await socketServer.close();
+        await queueService.closeAll();
         await disconnectDatabase();
         await disconnectRedis();
         logger.info('Graceful shutdown completed successfully');

@@ -8,12 +8,39 @@ export interface EmailJobPayload {
   template?: string;
   shouldFail?: boolean;
   failUntilAttempt?: number;
+  simulateDelayMs?: number;
+}
+
+const MAX_SIMULATE_DELAY_MS = 30000;
+
+async function waitWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
+  const clampedMs = Math.min(MAX_SIMULATE_DELAY_MS, Math.max(0, Math.floor(delayMs)));
+  if (clampedMs <= 0) return;
+
+  if (signal?.aborted) {
+    throw new Error('Job execution aborted during simulated delay');
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('Job execution aborted during simulated delay'));
+    };
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, clampedMs);
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export class EmailSimulationProcessor implements IJobProcessor {
   async process(
     job: IJobDocument,
-    updateProgress: (percentage: number, logMessage?: string) => Promise<void>
+    updateProgress: (percentage: number, logMessage?: string) => Promise<void>,
+    signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     const payload = job.payload as EmailJobPayload;
     const recipient = payload.to || payload.recipient || 'noreply@taskflow.dev';
@@ -30,6 +57,10 @@ export class EmailSimulationProcessor implements IJobProcessor {
 
     // Step 2: Render email template (50%)
     await updateProgress(50, `Rendering email template: ${template} with subject "${subject}"`);
+
+    if (typeof payload.simulateDelayMs === 'number' && payload.simulateDelayMs > 0) {
+      await waitWithAbort(payload.simulateDelayMs, signal);
+    }
 
     // Check if test-induced failure is requested
     const currentAttempt = (job.attemptsMade || 0) + 1;

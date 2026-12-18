@@ -58,6 +58,38 @@ export class QueueService {
     const queueName = job.queueName || env.DEFAULT_QUEUE_NAME;
     const queue = this.getQueue(queueName);
 
+    // Fail fast instead of queueing indefinitely in ioredis offline buffer during Redis outages
+    // so JobService preserves the transactional outbox PENDING state for later reconciliation.
+    const queueWithReady = queue as Queue & {
+      client?: Promise<{ status: string }>;
+      waitUntilReady?: () => Promise<unknown>;
+    };
+    if (queueWithReady.client) {
+      const client = await Promise.race([
+        queueWithReady.client,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+      if (!client) {
+        throw new Error(`Redis queue client timed out for queue '${queueName}'`);
+      }
+      if (client.status !== 'ready') {
+        if (
+          (client.status === 'wait' || client.status === 'connecting') &&
+          typeof queueWithReady.waitUntilReady === 'function'
+        ) {
+          await Promise.race([
+            queueWithReady.waitUntilReady(),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error(`Redis queue '${queueName}' is unavailable`)), 1500)
+            ),
+          ]);
+        }
+        if (client.status !== 'ready') {
+          throw new Error(`Redis queue '${queueName}' is unavailable (status: ${client.status})`);
+        }
+      }
+    }
+
     const bullOptions: JobsOptions = {
       jobId: job.jobId,
       priority: job.priority, // BullMQ: 1 (highest) to N (lowest)

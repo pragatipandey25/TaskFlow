@@ -107,6 +107,9 @@ export class WorkerManager {
 
     worker.on('failed', (bullJob, err) => {
       logger.warn(`Worker [${this.workerId}] FAILED: Job ${bullJob?.id} - Error: ${err.message}`);
+      if (bullJob && err?.message?.includes('stalled more than allowable limit')) {
+        void this.handleTerminalStallFailure(bullJob, err);
+      }
     });
 
     worker.on('error', (err) => {
@@ -223,6 +226,38 @@ export class WorkerManager {
         claimGeneration,
         status: JobStatus.PROCESSING,
       };
+
+      // Close prior orphaned PROCESSING execution records left by a crashed/stalled worker
+      if (preDoc.status === JobStatus.PROCESSING) {
+        await JobModel.updateOne(
+          claimFence,
+          {
+            $set: {
+              'executions.$[stale].status': 'FAILED',
+              'executions.$[stale].completedAt': new Date().toISOString(),
+              'executions.$[stale].errorDetails': {
+                message: 'Previous worker attempt stalled or terminated unexpectedly before completion.',
+                code: 'WORKER_STALLED',
+              },
+            },
+            $push: {
+              'executions.$[stale].logs': {
+                timestamp: new Date().toISOString(),
+                level: 'warn',
+                message: `Marked stale prior attempt as FAILED after lock expiration; reclaimed by worker ${this.workerId}.`,
+              },
+            },
+          },
+          {
+            arrayFilters: [
+              {
+                'stale.attemptNumber': { $lt: currentAttempt },
+                'stale.status': 'PROCESSING',
+              },
+            ],
+          }
+        );
+      }
 
       await eventPublisher.publishJobEvent(SocketEventName.JOB_STARTED, {
         jobId: mongoJob.jobId,
@@ -519,6 +554,41 @@ export class WorkerManager {
     } finally {
       this.activeAbortControllers.delete(jobId);
       this.activeJobs.delete(jobId);
+    }
+  }
+
+  /**
+   * Transitions a MongoDB job stuck in PROCESSING to DEAD_LETTER when BullMQ
+   * terminally fails it due to exceeding maxStalledCount without invoking processJob.
+   */
+  public async handleTerminalStallFailure(bullJob: BullJob, err: Error): Promise<void> {
+    const jobId = String(bullJob.data?.jobId || bullJob.id || '');
+    if (!jobId) return;
+
+    try {
+      const mongoJob = await JobModel.findOne({ jobId, status: JobStatus.PROCESSING });
+      if (!mongoJob) return;
+
+      const lastExec = mongoJob.executions[mongoJob.executions.length - 1];
+      const durationMs = mongoJob.startedAt
+        ? Math.max(0, Date.now() - new Date(mongoJob.startedAt).getTime())
+        : 0;
+
+      const claimContext =
+        mongoJob.claimToken && lastExec
+          ? {
+              claimToken: mongoJob.claimToken,
+              claimGeneration: mongoJob.claimGeneration,
+              attemptNumber: lastExec.attemptNumber,
+            }
+          : undefined;
+
+      await dlqService.quarantineJob(mongoJob, err, durationMs, claimContext);
+    } catch (quarantineErr) {
+      logger.error(
+        `Failed to quarantine stall-exhausted job '${jobId}' after BullMQ stall limit exceeded:`,
+        quarantineErr
+      );
     }
   }
 

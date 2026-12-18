@@ -50,10 +50,23 @@ export async function checkRedisHealth(): Promise<{
   try {
     const client = getRedisClient();
     if (client.status === 'wait') {
-      await client.connect();
+      await Promise.race([
+        client.connect(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Redis connect timeout')), 1500)
+        ),
+      ]);
+    }
+    if (client.status !== 'ready') {
+      return { status: 'disconnected' };
     }
     const start = Date.now();
-    const pingResponse = await client.ping();
+    const pingResponse = await Promise.race([
+      client.ping(),
+      new Promise<string>((_, reject) =>
+        setTimeout(() => reject(new Error('Redis ping timeout')), 1500)
+      ),
+    ]);
     const latencyMs = Date.now() - start;
 
     if (pingResponse === 'PONG') {
