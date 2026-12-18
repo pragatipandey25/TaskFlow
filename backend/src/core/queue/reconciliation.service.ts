@@ -52,12 +52,26 @@ export class JobReconciliationService {
       for (const job of pendingJobs) {
         try {
           const bullJobId = await queueService.addJob(job);
-          job.status = JobStatus.QUEUED;
-          job.bullJobId = bullJobId;
-          job.error = undefined;
-          await job.save();
-          summary.reconciled++;
-          logger.info(`Reconciled and enqueued orphaned job '${job.jobId}' into BullMQ.`);
+          const reconciled = await JobModel.findOneAndUpdate(
+            { _id: job._id, status: JobStatus.PENDING },
+            {
+              $set: {
+                status: JobStatus.QUEUED,
+                bullJobId,
+              },
+              $unset: { error: 1 },
+            },
+            { new: true }
+          );
+          if (reconciled) {
+            summary.reconciled++;
+            logger.info(`Reconciled and enqueued orphaned job '${job.jobId}' into BullMQ.`);
+          } else {
+            await JobModel.updateOne(
+              { _id: job._id, bullJobId: { $exists: false } },
+              { $set: { bullJobId } }
+            );
+          }
         } catch (err: unknown) {
           summary.failed++;
           const errorMsg = err instanceof Error ? err.message : String(err);

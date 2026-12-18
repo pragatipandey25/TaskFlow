@@ -33,6 +33,9 @@ export interface IJobDocument extends Document {
   failedAt?: Date;
   cancelledAt?: Date;
   lockedBy?: string;
+  claimGeneration: number;
+  claimToken?: string;
+  bullAttemptsStarted: number;
   tags: string[];
   bullJobId?: string;
   executions: JobExecutionRecord[];
@@ -176,6 +179,17 @@ const JobSchema = new Schema<IJobDocument>(
     failedAt: { type: Date },
     cancelledAt: { type: Date },
     lockedBy: { type: String },
+    claimGeneration: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    claimToken: { type: String },
+    bullAttemptsStarted: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     tags: [{ type: String, trim: true }],
     bullJobId: {
       type: String,

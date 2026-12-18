@@ -8,6 +8,12 @@ import { getRedisClient } from '../../config/redis.js';
 import { eventPublisher } from '../socket/event-publisher.js';
 import mongoose from 'mongoose';
 
+export interface QuarantineClaimContext {
+  claimToken: string;
+  claimGeneration: number;
+  attemptNumber: number;
+}
+
 export class DlqService {
   private static instance: DlqService;
 
@@ -29,7 +35,8 @@ export class DlqService {
   public async quarantineJob(
     mongoJob: IJobDocument,
     error: Error,
-    durationMs: number
+    durationMs: number,
+    claimContext?: QuarantineClaimContext
   ): Promise<void> {
     // 1. Idempotency check: skip if already marked as DEAD_LETTER
     if (mongoJob.status === JobStatus.DEAD_LETTER) {
@@ -47,53 +54,73 @@ export class DlqService {
       failedAt: new Date(),
     };
 
-    // 2. Atomic state transition in MongoDB ensuring only one quarantine operation succeeds
-    const updatedJob = await JobModel.findOneAndUpdate(
-      {
-        _id: mongoJob._id,
-        status: { $ne: JobStatus.DEAD_LETTER },
+    const filter: Record<string, unknown> = claimContext
+      ? {
+          _id: mongoJob._id,
+          claimToken: claimContext.claimToken,
+          claimGeneration: claimContext.claimGeneration,
+          status: JobStatus.PROCESSING,
+        }
+      : {
+          _id: mongoJob._id,
+          status: { $ne: JobStatus.DEAD_LETTER },
+        };
+
+    const targetAttemptNumber =
+      claimContext?.attemptNumber ??
+      mongoJob.executions[mongoJob.executions.length - 1]?.attemptNumber;
+
+    const updateDoc: Record<string, unknown> = {
+      $set: {
+        status: JobStatus.DEAD_LETTER,
+        failedAt: new Date(),
+        error: errorDetails,
+        ...(targetAttemptNumber !== undefined
+          ? {
+              'executions.$[elem].status': 'FAILED',
+              'executions.$[elem].completedAt': new Date().toISOString(),
+              'executions.$[elem].durationMs': durationMs,
+              'executions.$[elem].errorDetails': {
+                message: errorDetails.message,
+                stack: errorDetails.stack,
+                code: errorDetails.code,
+              },
+            }
+          : {}),
       },
-      {
-        $set: {
-          status: JobStatus.DEAD_LETTER,
-          failedAt: new Date(),
-          error: errorDetails,
-        },
-      },
-      { new: true }
-    );
+      ...(targetAttemptNumber !== undefined
+        ? {
+            $push: {
+              'executions.$[elem].logs': {
+                timestamp: new Date().toISOString(),
+                level: 'error',
+                message: `Job exhausted all ${mongoJob.maxAttempts} attempts. Quarantined to Dead-Letter Queue. Reason: ${sanitizedMessage}`,
+              },
+            },
+          }
+        : {}),
+    };
+
+    // 2. Atomic state transition in MongoDB ensuring only the valid active claim succeeds
+    const updatedJob = await JobModel.findOneAndUpdate(filter, updateDoc, {
+      ...(targetAttemptNumber !== undefined
+        ? { arrayFilters: [{ 'elem.attemptNumber': targetAttemptNumber }] }
+        : {}),
+      new: true,
+    });
 
     if (!updatedJob) {
-      logger.info(`Job '${mongoJob.jobId}' was already transitioned to DEAD_LETTER concurrently. Skipping.`);
+      logger.info(
+        `Job '${mongoJob.jobId}' was already transitioned to DEAD_LETTER or claim was superseded. Skipping.`
+      );
       return;
     }
 
     // Synchronize local document status
-    mongoJob.status = JobStatus.DEAD_LETTER;
+    mongoJob.status = updatedJob.status;
     mongoJob.failedAt = updatedJob.failedAt;
-    mongoJob.error = errorDetails;
-
-    // Update the last execution record if present
-    const currentExec = mongoJob.executions[mongoJob.executions.length - 1];
-    if (currentExec) {
-      currentExec.status = 'FAILED';
-      currentExec.completedAt = new Date().toISOString();
-      currentExec.durationMs = durationMs;
-      currentExec.errorDetails = {
-        message: errorDetails.message,
-        stack: errorDetails.stack,
-        code: errorDetails.code,
-      };
-      currentExec.logs.push({
-        timestamp: new Date().toISOString(),
-        level: 'error',
-        message: `Job exhausted all ${mongoJob.maxAttempts} attempts. Quarantined to Dead-Letter Queue. Reason: ${sanitizedMessage}`,
-      });
-      await JobModel.updateOne(
-        { _id: mongoJob._id },
-        { $set: { executions: mongoJob.executions } }
-      );
-    }
+    mongoJob.error = updatedJob.error;
+    mongoJob.executions = updatedJob.executions;
 
     // 3. Mirror quarantined record into BullMQ DLQ with deterministic jobId to prevent duplicates
     try {
@@ -196,6 +223,7 @@ export class DlqService {
         $set: {
           status: JobStatus.QUEUED,
           attemptsMade: 0,
+          bullAttemptsStarted: 0,
           progress: 0,
         },
         $unset: {
@@ -204,6 +232,7 @@ export class DlqService {
           failedAt: 1,
           cancelledAt: 1,
           scheduledAt: 1,
+          claimToken: 1,
         },
       },
       { new: true }

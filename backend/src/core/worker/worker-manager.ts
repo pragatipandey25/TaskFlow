@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Worker, Job as BullJob } from 'bullmq';
 import { getRedisConnectionOptions } from '../../config/redis.js';
 import { env } from '../../config/env.config.js';
@@ -132,34 +133,34 @@ export class WorkerManager {
     this.activeAbortControllers.set(jobId, abortController);
 
     try {
-      // 1. Fetch Job from MongoDB
-      const mongoJob = await JobModel.findOne({ jobId });
-      if (!mongoJob) {
+      // 1. Inspect Job in MongoDB before attempting atomic claim
+      const preDoc = await JobModel.findOne({ jobId }).select(
+        'status attemptsMade maxAttempts createdAt startedAt'
+      );
+      if (!preDoc) {
         logger.warn(`Job document '${jobId}' not found in MongoDB. Skipping processing.`);
         return { skipped: true, reason: 'Job document missing in MongoDB' };
       }
 
-      // 2. Abort if job was already cancelled
-      if (mongoJob.status === JobStatus.CANCELLED) {
+      if (preDoc.status === JobStatus.CANCELLED) {
         logger.info(`Job '${jobId}' was cancelled before worker execution.`);
         return { skipped: true, reason: 'Job already cancelled' };
       }
 
-      // 3. Mark job as PROCESSING
-      const currentAttempt = (mongoJob.attemptsMade || 0) + 1;
-      mongoJob.status = JobStatus.PROCESSING;
-      mongoJob.lockedBy = this.workerId;
-      mongoJob.attemptsMade = currentAttempt;
-      if (!mongoJob.startedAt) {
-        mongoJob.startedAt = new Date();
-      }
+      // 2. Atomically claim job with claimToken + claimGeneration + BullMQ attempt fencing
+      const bullAttemptNum =
+        typeof bullJob.attemptsStarted === 'number' && bullJob.attemptsStarted > 0
+          ? bullJob.attemptsStarted
+          : (bullJob.attemptsMade || 0) + 1;
+      const claimToken = crypto.randomUUID();
+      const expectedAttempt = (preDoc.attemptsMade || 0) + 1;
 
-      const queueWaitTimeMs = mongoJob.createdAt
-        ? Math.max(0, startTime - new Date(mongoJob.createdAt).getTime())
+      const queueWaitTimeMs = preDoc.createdAt
+        ? Math.max(0, startTime - new Date(preDoc.createdAt).getTime())
         : 0;
 
       const executionRecord: JobExecutionRecord = {
-        attemptNumber: currentAttempt,
+        attemptNumber: expectedAttempt,
         workerId: this.workerId,
         status: 'PROCESSING',
         startedAt: new Date().toISOString(),
@@ -167,12 +168,61 @@ export class WorkerManager {
           {
             timestamp: new Date().toISOString(),
             level: 'info',
-            message: `Worker ${this.workerId} started execution (Attempt ${currentAttempt}/${mongoJob.maxAttempts}, waitTime: ${queueWaitTimeMs}ms)`,
+            message: `Worker ${this.workerId} started execution (Attempt ${expectedAttempt}/${preDoc.maxAttempts}, waitTime: ${queueWaitTimeMs}ms)`,
           },
         ],
       };
-      mongoJob.executions.push(executionRecord);
-      await mongoJob.save();
+
+      const mongoJob = await JobModel.findOneAndUpdate(
+        {
+          jobId,
+          $or: [
+            {
+              status: {
+                $in: [
+                  JobStatus.PENDING,
+                  JobStatus.QUEUED,
+                  JobStatus.DELAYED,
+                  JobStatus.RETRYING,
+                ],
+              },
+            },
+            {
+              status: JobStatus.PROCESSING,
+              bullAttemptsStarted: { $lt: bullAttemptNum },
+            },
+          ],
+        },
+        {
+          $set: {
+            status: JobStatus.PROCESSING,
+            lockedBy: this.workerId,
+            claimToken,
+            bullAttemptsStarted: bullAttemptNum,
+            ...(!preDoc.startedAt ? { startedAt: new Date() } : {}),
+          },
+          $inc: { attemptsMade: 1, claimGeneration: 1 },
+          $push: { executions: executionRecord },
+        },
+        { new: true }
+      );
+
+      if (!mongoJob) {
+        logger.info(
+          `Job '${jobId}' could not be claimed (already active for attempt ${bullAttemptNum} or terminal). Skipping processing.`
+        );
+        return { skipped: true, reason: 'Job already claimed or in non-claimable state' };
+      }
+
+      const currentAttempt =
+        mongoJob.executions[mongoJob.executions.length - 1]?.attemptNumber ?? mongoJob.attemptsMade;
+      const claimGeneration = mongoJob.claimGeneration;
+      const claimFence = {
+        jobId,
+        claimToken,
+        claimGeneration,
+        status: JobStatus.PROCESSING,
+      };
 
       await eventPublisher.publishJobEvent(SocketEventName.JOB_STARTED, {
         jobId: mongoJob.jobId,
@@ -187,9 +237,18 @@ export class WorkerManager {
         startedAt: mongoJob.startedAt?.toISOString(),
       });
 
-      // 4. Progress Updater Hook with cooperative cancellation check
+      let staleClaimAborted = false;
+
+      // 4. Progress Updater Hook with cooperative cancellation and claim-fencing check
       const updateProgress = async (percentage: number, logMessage?: string) => {
         try {
+          if (staleClaimAborted) {
+            throw new AppError(
+              `Worker claim superseded for job '${jobId}'`,
+              409,
+              'STALE_WORKER_CLAIM'
+            );
+          }
           if (abortController.signal.aborted) {
             throw new AppError(
               `Job '${jobId}' was cancelled during execution. Aborting further processing.`,
@@ -199,7 +258,7 @@ export class WorkerManager {
           }
 
           // Check if status in MongoDB was changed to CANCELLED concurrently
-          const currentDoc = await JobModel.findOne({ jobId }).select('status');
+          const currentDoc = await JobModel.findOne({ jobId }).select('status claimGeneration claimToken');
           if (currentDoc && currentDoc.status === JobStatus.CANCELLED) {
             abortController.abort('Job marked as cancelled in database');
             throw new AppError(
@@ -209,20 +268,49 @@ export class WorkerManager {
             );
           }
 
-          await bullJob.updateProgress(percentage);
-          mongoJob.progress = percentage;
-          if (logMessage) {
-            const sanitizedLog = sanitizePayload(logMessage);
-            const currentExec = mongoJob.executions[mongoJob.executions.length - 1];
-            if (currentExec) {
-              currentExec.logs.push({
+          const sanitizedLog = logMessage ? sanitizePayload(logMessage) : undefined;
+          const progressUpdate: Record<string, unknown> = {
+            $set: { progress: percentage },
+          };
+          if (sanitizedLog) {
+            progressUpdate.$push = {
+              'executions.$[elem].logs': {
                 timestamp: new Date().toISOString(),
                 level: 'info',
                 message: sanitizedLog,
-              });
-            }
+              },
+            };
           }
-          await mongoJob.save();
+
+          const updated = await JobModel.findOneAndUpdate(
+            claimFence,
+            progressUpdate,
+            {
+              ...(sanitizedLog ? { arrayFilters: [{ 'elem.attemptNumber': currentAttempt }] } : {}),
+              new: true,
+            }
+          );
+
+          if (!updated) {
+            const latest = await JobModel.findOne({ jobId }).select('status');
+            if (latest?.status === JobStatus.CANCELLED) {
+              abortController.abort('Job marked as cancelled in database');
+              throw new AppError(
+                `Job '${jobId}' was marked CANCELLED in database during execution.`,
+                499,
+                'JOB_CANCELLED'
+              );
+            }
+            staleClaimAborted = true;
+            abortController.abort('Worker claim superseded before progress update');
+            throw new AppError(
+              `Worker claim superseded for job '${jobId}'`,
+              409,
+              'STALE_WORKER_CLAIM'
+            );
+          }
+
+          await bullJob.updateProgress(percentage);
 
           await eventPublisher.publishProgress({
             jobId: mongoJob.jobId,
@@ -234,7 +322,9 @@ export class WorkerManager {
             timestamp: new Date().toISOString(),
           });
         } catch (err) {
-          if ((err as { code?: string }).code === 'JOB_CANCELLED') {
+          const errObj = err as { errorCode?: string; code?: string };
+          const errCode = errObj.errorCode || errObj.code;
+          if (errCode === 'JOB_CANCELLED' || errCode === 'STALE_WORKER_CLAIM') {
             throw err;
           }
           logger.warn(`Failed to update progress for job '${jobId}':`, err);
@@ -254,15 +344,20 @@ export class WorkerManager {
         const durationMs = Date.now() - startTime;
         const result = sanitizePayload(rawResult) as Record<string, unknown>;
 
+        if (staleClaimAborted) {
+          logger.warn(`Worker claim superseded during processing for job '${jobId}'. Discarding stale result.`);
+          return { skipped: true, reason: 'Worker claim superseded during execution' };
+        }
+
         // 6. Check if cancelled before writing COMPLETED state
         if (abortController.signal.aborted) {
           logger.info(`Job '${jobId}' was cancelled during processing. Preserving CANCELLED state.`);
           return { cancelled: true, reason: 'Job cancelled during execution' };
         }
 
-        // Atomically update MongoDB to COMPLETED only if status is NOT CANCELLED
+        // Atomically update MongoDB to COMPLETED only if claimToken, claimGeneration, and PROCESSING state still match
         const completedJob = await JobModel.findOneAndUpdate(
-          { jobId, status: { $ne: JobStatus.CANCELLED } },
+          claimFence,
           {
             $set: {
               status: JobStatus.COMPLETED,
@@ -281,8 +376,13 @@ export class WorkerManager {
         );
 
         if (!completedJob) {
-          logger.info(`Job '${jobId}' was cancelled concurrently before completion. COMPLETED state avoided.`);
-          return { cancelled: true, reason: 'Job cancelled concurrently before completion' };
+          const latest = await JobModel.findOne({ jobId }).select('status');
+          if (latest?.status === JobStatus.CANCELLED) {
+            logger.info(`Job '${jobId}' was cancelled concurrently before completion. COMPLETED state avoided.`);
+            return { cancelled: true, reason: 'Job cancelled concurrently before completion' };
+          }
+          logger.warn(`Worker claim superseded before completion for job '${jobId}'. Discarding stale result.`);
+          return { skipped: true, reason: 'Worker claim superseded before completion' };
         }
 
         await eventPublisher.publishJobEvent(SocketEventName.JOB_COMPLETED, {
@@ -304,22 +404,33 @@ export class WorkerManager {
       } catch (err: unknown) {
         const durationMs = Date.now() - startTime;
         const error = err instanceof Error ? err : new Error(String(err));
+        const errorObj = error as { errorCode?: string; code?: string };
+        const errorCode = errorObj.errorCode || errorObj.code;
+
+        if (staleClaimAborted || errorCode === 'STALE_WORKER_CLAIM') {
+          logger.warn(`Halted stale worker execution for job '${jobId}' without mutating DB.`);
+          return { skipped: true, reason: 'Worker claim superseded during execution' };
+        }
+
         const sanitizedMessage = sanitizePayload(error.message);
 
         // Check if cancellation caused this failure or occurred concurrently
         const isCancelled =
           abortController.signal.aborted ||
-          (error as { code?: string }).code === 'JOB_CANCELLED' ||
+          errorCode === 'JOB_CANCELLED' ||
           (await JobModel.findOne({ jobId }).select('status'))?.status === JobStatus.CANCELLED;
 
         if (isCancelled) {
           logger.info(`Job '${jobId}' halted due to cancellation. Skipping retries and DLQ quarantine.`);
-          const latest = await JobModel.findOne({ jobId });
-          if (latest && latest.status !== JobStatus.CANCELLED) {
-            latest.status = JobStatus.CANCELLED;
-            latest.cancelledAt = new Date();
-            await latest.save();
-          }
+          await JobModel.findOneAndUpdate(
+            { jobId, status: { $ne: JobStatus.CANCELLED } },
+            {
+              $set: {
+                status: JobStatus.CANCELLED,
+                cancelledAt: new Date(),
+              },
+            }
+          );
           return { cancelled: true, reason: 'Execution halted due to cancellation' };
         }
 
@@ -331,58 +442,75 @@ export class WorkerManager {
             jitter: true,
           });
 
-          mongoJob.status = JobStatus.RETRYING;
-          mongoJob.scheduledAt = new Date(Date.now() + nextRetryDelayMs);
-
+          const scheduledAt = new Date(Date.now() + nextRetryDelayMs);
           const errorDetails = {
             message: sanitizedMessage,
             stack: error.stack,
-            code: (error as { code?: string }).code || 'JOB_EXECUTION_FAILURE',
+            code: errorCode || 'JOB_EXECUTION_FAILURE',
             failedAt: new Date(),
           };
 
-          const currentExec = mongoJob.executions[mongoJob.executions.length - 1];
-          if (currentExec) {
-            currentExec.status = 'FAILED';
-            currentExec.completedAt = new Date().toISOString();
-            currentExec.durationMs = durationMs;
-            currentExec.errorDetails = {
-              message: errorDetails.message,
-              stack: errorDetails.stack,
-              code: errorDetails.code,
-            };
-            currentExec.logs.push({
-              timestamp: new Date().toISOString(),
-              level: 'error',
-              message: `Attempt ${currentAttempt} failed: ${sanitizedMessage}. Next retry scheduled in ${nextRetryDelayMs}ms with jitter.`,
-            });
+          const retriedJob = await JobModel.findOneAndUpdate(
+            claimFence,
+            {
+              $set: {
+                status: JobStatus.RETRYING,
+                scheduledAt,
+                error: errorDetails,
+                'executions.$[elem].status': 'FAILED',
+                'executions.$[elem].completedAt': new Date().toISOString(),
+                'executions.$[elem].durationMs': durationMs,
+                'executions.$[elem].errorDetails': {
+                  message: errorDetails.message,
+                  stack: errorDetails.stack,
+                  code: errorDetails.code,
+                },
+              },
+              $push: {
+                'executions.$[elem].logs': {
+                  timestamp: new Date().toISOString(),
+                  level: 'error',
+                  message: `Attempt ${currentAttempt} failed: ${sanitizedMessage}. Next retry scheduled in ${nextRetryDelayMs}ms with jitter.`,
+                },
+              },
+            },
+            {
+              arrayFilters: [{ 'elem.attemptNumber': currentAttempt }],
+              new: true,
+            }
+          );
+
+          if (!retriedJob) {
+            logger.warn(`Stale worker claim ignored during retry transition for job '${jobId}'.`);
+            return { skipped: true, reason: 'Worker claim superseded during failure handling' };
           }
 
-          mongoJob.error = errorDetails;
-          await mongoJob.save();
-
           await eventPublisher.publishJobEvent(SocketEventName.JOB_RETRYING, {
-            jobId: mongoJob.jobId,
-            userId: mongoJob.userId.toString(),
-            queueName: mongoJob.queueName,
-            type: mongoJob.type,
+            jobId: retriedJob.jobId,
+            userId: retriedJob.userId.toString(),
+            queueName: retriedJob.queueName,
+            type: retriedJob.type,
             status: JobStatus.RETRYING,
-            priority: mongoJob.priority,
+            priority: retriedJob.priority,
             attemptsMade: currentAttempt,
-            maxAttempts: mongoJob.maxAttempts,
+            maxAttempts: retriedJob.maxAttempts,
             workerId: this.workerId,
             error: {
               message: sanitizedMessage,
               code: errorDetails.code,
             },
-            scheduledAt: mongoJob.scheduledAt?.toISOString(),
+            scheduledAt: retriedJob.scheduledAt?.toISOString(),
           });
           logger.warn(
             `Job '${jobId}' failed attempt ${currentAttempt}/${mongoJob.maxAttempts}. State set to RETRYING with ${nextRetryDelayMs}ms backoff delay.`
           );
         } else {
-          // Exhausted all attempts -> Route to Dead-Letter Queue
-          await dlqService.quarantineJob(mongoJob, error, durationMs);
+          // Exhausted all attempts -> Route to Dead-Letter Queue (claim-fenced)
+          await dlqService.quarantineJob(mongoJob, error, durationMs, {
+            claimToken,
+            claimGeneration,
+            attemptNumber: currentAttempt,
+          });
         }
 
         // Re-throw so BullMQ handles backoff delay or moves to failed state

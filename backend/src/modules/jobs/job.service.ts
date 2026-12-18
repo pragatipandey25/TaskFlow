@@ -113,20 +113,50 @@ export class JobService {
     // 3. Dispatch to BullMQ Queue
     try {
       const bullJobId = await queueService.addJob(jobDoc);
-      jobDoc.bullJobId = bullJobId;
-      jobDoc.status = input.delayMs > 0 ? JobStatus.DELAYED : JobStatus.QUEUED;
-      await jobDoc.save();
 
-      // Broadcast job:queued event
-      await eventPublisher.publishJobEvent(SocketEventName.JOB_QUEUED, {
-        jobId: jobDoc.jobId,
-        userId: jobDoc.userId.toString(),
-        queueName: jobDoc.queueName,
-        type: jobDoc.type,
-        status: jobDoc.status,
-        priority: jobDoc.priority,
-        maxAttempts: jobDoc.maxAttempts,
-      });
+      // Atomically transition PENDING -> QUEUED (or attach bullJobId to DELAYED) without
+      // overwriting states already advanced by a fast worker (PROCESSING/COMPLETED/etc.).
+      const expectedPreDispatchStatus =
+        input.delayMs > 0 ? JobStatus.DELAYED : JobStatus.PENDING;
+      const targetPostDispatchStatus =
+        input.delayMs > 0 ? JobStatus.DELAYED : JobStatus.QUEUED;
+
+      const updatedJob = await JobModel.findOneAndUpdate(
+        {
+          _id: jobDoc._id,
+          status: expectedPreDispatchStatus,
+        },
+        {
+          $set: {
+            bullJobId,
+            status: targetPostDispatchStatus,
+          },
+        },
+        { new: true }
+      );
+
+      if (updatedJob) {
+        // Broadcast job:queued only when this submission performed the PENDING/DELAYED transition
+        await eventPublisher.publishJobEvent(SocketEventName.JOB_QUEUED, {
+          jobId: updatedJob.jobId,
+          userId: updatedJob.userId.toString(),
+          queueName: updatedJob.queueName,
+          type: updatedJob.type,
+          status: updatedJob.status,
+          priority: updatedJob.priority,
+          maxAttempts: updatedJob.maxAttempts,
+        });
+        return { job: updatedJob, isDuplicate: false };
+      }
+
+      // Worker already claimed/advanced the job before dispatch finalization completed;
+      // preserve worker-owned state and backfill bullJobId if still unset.
+      await JobModel.updateOne(
+        { _id: jobDoc._id, bullJobId: { $exists: false } },
+        { $set: { bullJobId } }
+      );
+      const latestJob = await JobModel.findById(jobDoc._id);
+      return { job: latestJob || jobDoc, isDuplicate: false };
     } catch (err: unknown) {
       // If Redis is temporarily down, the job remains in PENDING state in MongoDB.
       // The JobReconciliationService will safely sweep and enqueue it once Redis recovers.
@@ -134,14 +164,27 @@ export class JobService {
       logger.warn(
         `Dual-write notice: Redis enqueue failed for job '${jobId}'. Record preserved in MongoDB as PENDING for automated reconciliation. Error: ${errorMsg}`
       );
-      jobDoc.error = {
-        message: `Queue submission pending: Redis temporarily unavailable (${errorMsg})`,
-        failedAt: new Date(),
-      };
-      await jobDoc.save();
+      const updatedPending = await JobModel.findOneAndUpdate(
+        {
+          _id: jobDoc._id,
+          status: { $in: [JobStatus.PENDING, JobStatus.DELAYED] },
+        },
+        {
+          $set: {
+            error: {
+              message: `Queue submission pending: Redis temporarily unavailable (${errorMsg})`,
+              failedAt: new Date(),
+            },
+          },
+        },
+        { new: true }
+      );
+      if (updatedPending) {
+        return { job: updatedPending, isDuplicate: false };
+      }
+      const latestJob = await JobModel.findById(jobDoc._id);
+      return { job: latestJob || jobDoc, isDuplicate: false };
     }
-
-    return { job: jobDoc, isDuplicate: false };
   }
 
   /**
