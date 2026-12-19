@@ -80,8 +80,8 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
       await new Promise((r) => setTimeout(r, 1000));
     }
 
-    // Seed Viewer and Admin accounts via API registration + MongoDB role assignment
-    for (const roleKey of ['viewer', 'admin'] as const) {
+    // Seed Developer, Viewer, and Admin accounts so every test is isolated and independent
+    for (const roleKey of ['dev', 'viewer', 'admin'] as const) {
       const acct = accounts[roleKey];
       const regRes = await fetch(`${BASE_URL}/api/auth/register`, {
         method: 'POST',
@@ -95,16 +95,18 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
       if (!regRes.ok) {
         throw new Error(`Failed seeding ${roleKey} account: HTTP ${regRes.status}`);
       }
-      runCompose([
-        'exec',
-        '-T',
-        'mongodb',
-        'mongosh',
-        'taskflow',
-        '--quiet',
-        '--eval',
-        `db.users.updateOne({ email: "${acct.email}" }, { $set: { role: "${roleKey}" } })`,
-      ]);
+      if (roleKey !== 'dev') {
+        runCompose([
+          'exec',
+          '-T',
+          'mongodb',
+          'mongosh',
+          'taskflow',
+          '--quiet',
+          '--eval',
+          `db.users.updateOne({ email: "${acct.email}" }, { $set: { role: "${roleKey}" } })`,
+        ]);
+      }
     }
   });
 
@@ -129,13 +131,18 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     await page.locator('input[type="email"]').fill('nonexistent@taskflow.dev');
     await page.locator('input[type="password"]').fill('WrongPassword123!');
     await page.locator('button[type="submit"]').click();
-    await expect(page.locator('form').locator('..').getByText(/invalid|credentials|unauthorized|email/i)).toBeVisible();
+    await expect(page.getByText('Invalid email or password')).toBeVisible();
 
-    // Real user registration flow via /register
+    // Real user registration flow via /register using an isolated test account
+    const regUser = {
+      name: 'M10.4 Register User',
+      email: `e2e_reg_${runSuffix}@taskflow.dev`,
+      password: PASSWORD,
+    };
     await page.goto('/register');
-    await page.locator('input[placeholder="Ada Lovelace"]').fill(accounts.dev.name);
-    await page.locator('input[type="email"]').fill(accounts.dev.email);
-    await page.locator('input[type="password"]').fill(accounts.dev.password);
+    await page.locator('input[placeholder="Ada Lovelace"]').fill(regUser.name);
+    await page.locator('input[type="email"]').fill(regUser.email);
+    await page.locator('input[type="password"]').fill(regUser.password);
     await page.getByRole('button', { name: 'Create Account' }).click();
 
     await expect(page).toHaveURL(/\/dashboard/);
@@ -217,7 +224,7 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     await page.locator('input[placeholder*="notifications"]').fill(customQueueName);
     await page.locator('input[placeholder*="High-priority"]').fill('Browser E2E custom queue');
     await page.getByRole('button', { name: 'Initialize Queue' }).click();
-    await expect(page.getByText(customQueueName)).toBeVisible();
+    await expect(page.getByText(customQueueName).first()).toBeVisible();
 
     await logoutViaUI(page);
     expect(serverErrors).toEqual([]);
@@ -262,7 +269,7 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     await expect(liveModal.locator('span').filter({ hasText: /^COMPLETED$/ }).first()).toBeVisible({
       timeout: 30000,
     });
-    await expect(liveModal.getByText('100%', { exact: true })).toBeVisible();
+    await expect(liveModal.getByText('100%', { exact: true }).first()).toBeVisible();
     await liveModal.locator('button').first().click();
     await expect(page.getByRole('heading', { name: liveJobName })).toHaveCount(0);
 
@@ -298,16 +305,16 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
 
     // Verify failure & retry count visibility in Jobs table
     const jobsRow = page.locator('tr', { hasText: dlqJobName });
-    await expect(jobsRow.getByText('DEAD_LETTER')).toBeVisible();
-    await expect(jobsRow.getByText('2 / 2')).toBeVisible();
+    await expect(jobsRow.getByText('DEAD_LETTER').first()).toBeVisible();
+    await expect(jobsRow.getByText('2 / 2').first()).toBeVisible();
 
     // Navigate to DLQ page, verify quarantined record + failure trace, and perform authorized redrive
     await page.getByRole('link', { name: 'Dead Letter Queue' }).click();
     await expect(page).toHaveURL(/\/dlq/);
     const dlqRow = page.locator('tr', { hasText: dlqJobName });
     await expect(dlqRow).toBeVisible();
-    await expect(dlqRow.getByText(/SMTP 503 Transient Relay Failure/)).toBeVisible();
-    await expect(dlqRow.getByText('2 / 2')).toBeVisible();
+    await expect(dlqRow.getByText(/SMTP 503 Transient Relay Failure/).first()).toBeVisible();
+    await expect(dlqRow.getByText('2 / 2').first()).toBeVisible();
 
     await dlqRow.getByRole('button', { name: /Redrive/i }).click();
     await expect(page.getByText(new RegExp(`Job ${dlqJobName} successfully re-enqueued`, 'i'))).toBeVisible();
