@@ -194,13 +194,17 @@ async function main() {
         },
       });
 
+      const runningHostnames = new Set(baselineWorkers.map((w) => w.hostname));
       const healthyWorkers = await pollUntil(
         async () => {
           const { data } = await apiRequest('/api/workers', { token: reg1.data.data.tokens.accessToken });
-          const active = (data.data || []).filter((w) => w.status === 'HEALTHY');
-          return active.length >= 2 ? active : null;
+          const active = (data.data || []).filter(
+            (w) => w.status === 'healthy' && runningHostnames.has(w.hostname)
+          );
+          const uniqueWorkerIds = new Set(active.map((w) => w.workerId));
+          return uniqueWorkerIds.size >= 2 ? active : null;
         },
-        { timeoutMs: 30000, intervalMs: 500, label: '2 HEALTHY workers registered in /api/workers' }
+        { timeoutMs: 30000, intervalMs: 500, label: '2 healthy workers registered in /api/workers' }
       );
       console.log(
         `PASS [Workers Registered]: ${healthyWorkers.map((w) => `${w.workerId}@${w.hostname}`).join(', ')}`
@@ -388,15 +392,22 @@ async function main() {
       );
     }
 
-    // Bring the killed container back cleanly
+    // Bring the killed container back cleanly (or confirm auto-restart) and wait for a new healthy worker
     runDocker(['start', targetContainer.id]);
+    const restoredHostnames = new Set(getWorkerContainers().map((c) => c.hostname));
     await pollUntil(
       async () => {
         const { data } = await apiRequest('/api/workers', { token: token1 });
-        const active = (data.data || []).filter((w) => w.status === 'HEALTHY');
-        return active.length >= 2 ? active : null;
+        const active = (data.data || []).filter(
+          (w) =>
+            w.status === 'healthy' &&
+            w.workerId !== crashedWorkerId &&
+            restoredHostnames.has(w.hostname)
+        );
+        const uniqueHostnames = new Set(active.map((w) => w.hostname));
+        return uniqueHostnames.size >= 2 ? active : null;
       },
-      { timeoutMs: 30000, intervalMs: 500, label: 'worker fleet restored to >=2 HEALTHY' }
+      { timeoutMs: 30000, intervalMs: 500, label: 'worker fleet restored to >=2 healthy containers' }
     );
     console.log(
       `PASS [Worker SIGKILL & Stalled Recovery]: job=${jobId}, killed=${crashedWorkerId}, recoveredBy=${sigkillRecovered.lockedBy}, executions=${sigkillRecovered.executions.map((e) => e.status).join('->')}`
@@ -495,11 +506,15 @@ async function main() {
       throw new Error('Graceful worker shutdown log markers were not observed after compose stop worker');
     }
     runCompose(['start', 'worker']);
+    const restartedHostnames = new Set(getWorkerContainers().map((c) => c.hostname));
     await pollUntil(
       async () => {
         const { data } = await apiRequest('/api/workers', { token: token1 });
-        const active = (data.data || []).filter((w) => w.status === 'HEALTHY');
-        return active.length >= 2 ? active : null;
+        const active = (data.data || []).filter(
+          (w) => w.status === 'healthy' && restartedHostnames.has(w.hostname)
+        );
+        const uniqueHostnames = new Set(active.map((w) => w.hostname));
+        return uniqueHostnames.size >= 2 ? active : null;
       },
       { timeoutMs: 30000, intervalMs: 500, label: 'workers healthy after graceful restart' }
     );

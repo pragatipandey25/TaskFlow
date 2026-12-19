@@ -11,12 +11,13 @@ import {
 } from '../helpers/db-test.helper.js';
 import { disconnectRedis } from '../../src/config/redis.js';
 import { JobModel } from '../../src/models/job.model.js';
+import { WorkerModel } from '../../src/models/worker.model.js';
 import { dlqService } from '../../src/core/queue/dlq.service.js';
 import { queueService } from '../../src/core/queue/queue.service.js';
 import { createGracefulShutdown } from '../../src/core/lifecycle/shutdown.js';
 import { workerManager } from '../../src/core/worker/worker-manager.js';
 import { registerDefaultProcessors } from '../../src/core/worker/register-processors.js';
-import { JobPriority, JobStatus, JobType, UserRole } from '@taskflow/shared';
+import { JobPriority, JobStatus, JobType, UserRole, WorkerStatus } from '@taskflow/shared';
 
 describe('M10.3 Failure Recovery Edge Cases (Integration)', () => {
   const userId = new mongoose.Types.ObjectId();
@@ -358,5 +359,25 @@ describe('M10.3 Failure Recovery Edge Cases (Integration)', () => {
     expect(closeRedis).toHaveBeenCalledTimes(1);
     expect(server.listening).toBe(false);
     client.disconnect();
+  });
+
+  it('registers workers using lowercase WorkerStatus.HEALTHY ("healthy") contract', async () => {
+    expect(WorkerStatus.HEALTHY).toBe('healthy');
+    expect(WorkerStatus.DEGRADED).toBe('degraded');
+    expect(WorkerStatus.DEAD).toBe('dead');
+
+    const created = await WorkerModel.create({
+      workerId: 'worker-status-contract-01',
+      hostname: 'container-abc123',
+      pid: 101,
+      queuesSubscribed: ['default'],
+      concurrency: 5,
+      status: WorkerStatus.HEALTHY,
+    });
+
+    const foundHealthy = await WorkerModel.find({ status: 'healthy' });
+    expect(foundHealthy.map((w) => w.workerId)).toContain(created.workerId);
+    const foundUppercase = await WorkerModel.find({ status: 'HEALTHY' });
+    expect(foundUppercase).toHaveLength(0);
   });
 });
