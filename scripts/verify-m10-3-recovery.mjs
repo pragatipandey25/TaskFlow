@@ -107,19 +107,33 @@ async function waitForJobTerminal(token, jobId, timeoutMs = 60000) {
   );
 }
 
+function emitCiAnnotation(level, title, message) {
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const clean = String(message).replace(/[\r\n]+/g, ' ').slice(0, 1000);
+    console.log(`::${level} title=${title}::${clean}`);
+  }
+}
+
 async function runScenario(name, fn) {
   const startedAt = Date.now();
-  const context = { jobIds: [] };
+  const context = { jobIds: [], diagnostics: [] };
   console.log(`\n[START] ${name}`);
   try {
     const result = await fn(context);
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
     console.log(`[PASS] ${name} (${elapsedSec}s)`);
+    emitCiAnnotation('notice', `M10.3 PASS: ${name}`, `Completed in ${elapsedSec}s | jobs=${JSON.stringify(context.jobIds)}`);
     return result;
   } catch (err) {
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+    const errMsg = err instanceof Error ? err.message : String(err);
     console.error(
-      `[FAIL] ${name} failed after ${elapsedSec}s | trackedJobIds=${JSON.stringify(context.jobIds)}`
+      `[FAIL] ${name} failed after ${elapsedSec}s | trackedJobIds=${JSON.stringify(context.jobIds)} | diag=${JSON.stringify(context.diagnostics)}`
+    );
+    emitCiAnnotation(
+      'error',
+      `M10.3 FAIL: ${name}`,
+      `${errMsg} | elapsed=${elapsedSec}s | jobs=${JSON.stringify(context.jobIds)} | diag=${JSON.stringify(context.diagnostics)}`
     );
     throw err;
   }
@@ -219,9 +233,14 @@ async function main() {
 
     socket.on('connect', () => {
       connectCount += 1;
+      ctx.diagnostics.push(`socket:connect#${connectCount}`);
     });
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       disconnectCount += 1;
+      ctx.diagnostics.push(`socket:disconnect#${disconnectCount}:${reason}`);
+    });
+    socket.on('connect_error', (err) => {
+      ctx.diagnostics.push(`socket:connect_error:${err?.message || String(err)}`);
     });
     socket.on('job:completed', (env) => {
       const id = env?.data?.jobId;
