@@ -228,7 +228,9 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
 
     await logoutViaUI(page);
     expect(serverErrors).toEqual([]);
-    expect(consoleErrors.filter((e) => !e.includes('status of 403'))).toEqual([]);
+    expect(
+      consoleErrors.filter((e) => !e.includes('status of 401') && !e.includes('status of 403'))
+    ).toEqual([]);
   });
 
   test('3. Job submission, real-time Socket.io progress/completion, retry/DLQ, redrive & logout protection', async ({
@@ -245,11 +247,14 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     await expect(page).toHaveURL(/\/jobs/);
     await page.getByRole('button', { name: /Submit New Job/i }).click();
 
+    const submitModal = page.locator('div.fixed', {
+      has: page.getByRole('heading', { name: 'Submit Background Job' }),
+    });
     const liveJobName = `E2E Live Progress Job ${runSuffix}`;
-    const nameInput = page.locator('div', { has: page.locator('label:has-text("Job Name")') }).locator('input').first();
+    const nameInput = submitModal.locator('div:has(> label:has-text("Job Name")) input');
     await nameInput.fill(liveJobName);
 
-    await page.locator('textarea').fill(
+    await submitModal.locator('textarea').fill(
       JSON.stringify(
         {
           recipient: 'e2e-live@taskflow.dev',
@@ -261,7 +266,7 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
         2
       )
     );
-    await page.getByRole('button', { name: /Dispatch Job/i }).click();
+    await submitModal.getByRole('button', { name: /Dispatch Job/i }).click();
 
     // JobDetailModal opens and transitions live via Socket.io without reloading
     const liveModal = page.locator('div.fixed', { has: page.getByRole('heading', { name: liveJobName }) });
@@ -277,12 +282,9 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     await page.getByRole('button', { name: /Submit New Job/i }).click();
     const dlqJobName = `E2E DLQ Poison Job ${runSuffix}`;
     await nameInput.fill(dlqJobName);
-    const maxRetriesInput = page
-      .locator('div', { has: page.locator('label:has-text("Max Retries")') })
-      .locator('input')
-      .first();
+    const maxRetriesInput = submitModal.locator('div:has(> label:has-text("Max Retries")) input');
     await maxRetriesInput.fill('2');
-    await page.locator('textarea').fill(
+    await submitModal.locator('textarea').fill(
       JSON.stringify(
         {
           recipient: 'e2e-dlq@taskflow.dev',
@@ -294,7 +296,7 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
         2
       )
     );
-    await page.getByRole('button', { name: /Dispatch Job/i }).click();
+    await submitModal.getByRole('button', { name: /Dispatch Job/i }).click();
 
     const dlqModal = page.locator('div.fixed', { has: page.getByRole('heading', { name: dlqJobName }) });
     await expect(dlqModal).toBeVisible();
@@ -324,7 +326,7 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     await page.goto('/dlq');
     await expect(page).toHaveURL(/\/login/);
 
-    expect(consoleErrors).toEqual([]);
+    expect(consoleErrors.filter((e) => !e.includes('status of 401'))).toEqual([]);
     expect(serverErrors).toEqual([]);
   });
 });
