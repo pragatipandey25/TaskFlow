@@ -135,9 +135,9 @@ export const JobDetailModal: React.FC<JobDetailModalProps> = ({
       JobStatus.DELAYED,
       JobStatus.PROCESSING,
       JobStatus.RETRYING,
-    ].includes(job.status);
+    ].includes(currentStatus);
 
-  const canRetry = !isViewer && [JobStatus.FAILED, JobStatus.DEAD_LETTER].includes(job.status);
+  const canRetry = !isViewer && [JobStatus.FAILED, JobStatus.DEAD_LETTER].includes(currentStatus);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">

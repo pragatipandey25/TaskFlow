@@ -37,6 +37,16 @@ export function useJobEvents(options: UseJobEventsOptions = {}) {
     currentProgressRef.current = currentProgress;
   }, [currentProgress]);
 
+  // Reset tracked state cleanly whenever the inspected jobId changes
+  useEffect(() => {
+    currentStatusRef.current = null;
+    currentProgressRef.current = null;
+    setCurrentProgress(null);
+    setCurrentMessage(null);
+    setCurrentStatus(null);
+    setLastEvent(null);
+  }, [jobId]);
+
   // Subscribe to room if specific jobId provided
   useEffect(() => {
     if (jobId && isConnected) {

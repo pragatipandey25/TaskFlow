@@ -108,6 +108,14 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     }
   });
 
+  test.afterEach(async ({ page }, testInfo) => {
+    if (testInfo.status !== testInfo.expectedStatus && process.env.GITHUB_ACTIONS === 'true') {
+      const errMsg = testInfo.error?.message?.replace(/[\r\n]+/g, ' ').slice(0, 900) || 'Unknown error';
+      const url = page.url();
+      console.log(`::error title=M10.4 FAIL: ${testInfo.title}::url=${url} | ${errMsg}`);
+    }
+  });
+
   test('1. Protected routes, registration, invalid login, and authenticated session reload', async ({ page }) => {
     const consoleErrors: string[] = [];
     const serverErrors: string[] = [];
