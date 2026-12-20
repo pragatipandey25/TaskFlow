@@ -36,6 +36,20 @@ export async function connectDatabase(): Promise<typeof mongoose> {
   }
 }
 
+/**
+ * Ensures declared Mongoose schema indexes exist in MongoDB (safe & idempotent in production
+ * where schema-level autoIndex is disabled).
+ */
+export async function ensureDatabaseIndexes(): Promise<void> {
+  if (mongoose.connection.readyState !== 1) {
+    return;
+  }
+
+  const models = Object.values(mongoose.models);
+  await Promise.all(models.map((m) => m.createIndexes()));
+  logger.info(`Verified MongoDB indexes for ${models.length} registered models`);
+}
+
 export async function disconnectDatabase(): Promise<void> {
   if (isConnected) {
     await mongoose.connection.close();

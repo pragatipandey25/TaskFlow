@@ -2,7 +2,7 @@ import http from 'http';
 import { createApp } from './app.js';
 import { env } from './config/env.config.js';
 import { logger } from './core/logging/logger.js';
-import { connectDatabase } from './config/database.js';
+import { connectDatabase, ensureDatabaseIndexes } from './config/database.js';
 import { socketServer } from './core/socket/socket.server.js';
 import { createGracefulShutdown } from './core/lifecycle/shutdown.js';
 
@@ -13,6 +13,7 @@ async function bootstrap(): Promise<void> {
   // Initialize DB connections (asynchronous, non-blocking for basic liveness)
   try {
     await connectDatabase();
+    await ensureDatabaseIndexes();
   } catch (err) {
     logger.warn('Continuing startup without immediate MongoDB connection (will retry)...');
   }

@@ -21,12 +21,20 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function runDocker(args) {
-  return execFileSync('docker', args, { encoding: 'utf8' }).trim();
+function runDocker(args, options = {}) {
+  try {
+    return execFileSync('docker', args, { encoding: 'utf8', ...options }).trim();
+  } catch (err) {
+    const stderr = err?.stderr ? String(err.stderr).trim() : '';
+    const stdout = err?.stdout ? String(err.stdout).trim() : '';
+    throw new Error(
+      `docker ${args.slice(0, 5).join(' ')} failed: ${stderr || stdout || err.message}`
+    );
+  }
 }
 
-function runCompose(args) {
-  return runDocker(['compose', '-f', COMPOSE_FILE, '--env-file', ENV_FILE, ...args]);
+function runCompose(args, options = {}) {
+  return runDocker(['compose', '-f', COMPOSE_FILE, '--env-file', ENV_FILE, ...args], options);
 }
 
 function percentile(sorted, p) {
@@ -454,42 +462,44 @@ async function runValidationAndRateLimitProbe(token) {
 }
 
 function runMongoExplainBenchmark(userId) {
-  const script = `
-    const uid = ObjectId("${userId}");
-    const q1 = { userId: uid, status: "COMPLETED" };
-    const q1Unindexed = db.jobs.find(q1).sort({ createdAt: -1 }).limit(20).hint({ $natural: 1 }).explain("executionStats");
-    const q1Indexed = db.jobs.find(q1).sort({ createdAt: -1 }).limit(20).hint({ userId: 1, status: 1, createdAt: -1 }).explain("executionStats");
+  const script = [
+    `const uid = new ObjectId("${userId}");`,
+    `const totalDocs = db.jobs.countDocuments({});`,
+    `const q1 = { userId: uid, status: "COMPLETED" };`,
+    `const q1Unindexed = db.jobs.find(q1).sort({ createdAt: -1 }).limit(20).hint({ $natural: 1 }).explain("executionStats");`,
+    `const q1Indexed = db.jobs.find(q1).sort({ createdAt: -1 }).limit(20).hint({ userId: 1, status: 1, createdAt: -1 }).explain("executionStats");`,
+    `const q2 = { queueName: "default", status: "COMPLETED" };`,
+    `const q2Unindexed = db.jobs.find(q2).sort({ createdAt: -1 }).limit(20).hint({ $natural: 1 }).explain("executionStats");`,
+    `const q2Indexed = db.jobs.find(q2).sort({ createdAt: -1 }).limit(20).hint({ queueName: 1, status: 1, createdAt: -1 }).explain("executionStats");`,
+    `function extract(label, exp) {`,
+    `  const es = exp.executionStats;`,
+    `  const wp = exp.queryPlanner && exp.queryPlanner.winningPlan ? exp.queryPlanner.winningPlan : {};`,
+    `  return {`,
+    `    label,`,
+    `    totalDocs,`,
+    `    nReturned: es.nReturned,`,
+    `    totalDocsExamined: es.totalDocsExamined,`,
+    `    totalKeysExamined: es.totalKeysExamined,`,
+    `    executionTimeMillis: es.executionTimeMillis,`,
+    `    planSummary: (wp.inputStage && wp.inputStage.stage) || wp.stage || "UNKNOWN"`,
+    `  };`,
+    `}`,
+    `print(JSON.stringify({`,
+    `  userStatusSort: {`,
+    `    baselineCollscan: extract("COLLSCAN ($natural)", q1Unindexed),`,
+    `    compoundIndex: extract("IXSCAN (userId_1_status_1_createdAt_-1)", q1Indexed)`,
+    `  },`,
+    `  queueStatusSort: {`,
+    `    baselineCollscan: extract("COLLSCAN ($natural)", q2Unindexed),`,
+    `    compoundIndex: extract("IXSCAN (queueName_1_status_1_createdAt_-1)", q2Indexed)`,
+    `  }`,
+    `}));`,
+  ].join('\n');
 
-    const q2 = { queueName: "default", status: "COMPLETED" };
-    const q2Unindexed = db.jobs.find(q2).sort({ createdAt: -1 }).limit(20).hint({ $natural: 1 }).explain("executionStats");
-    const q2Indexed = db.jobs.find(q2).sort({ createdAt: -1 }).limit(20).hint({ queueName: 1, status: 1, createdAt: -1 }).explain("executionStats");
-
-    function extract(label, exp) {
-      const es = exp.executionStats;
-      return {
-        label,
-        totalDocs: db.jobs.countDocuments({}),
-        nReturned: es.nReturned,
-        totalDocsExamined: es.totalDocsExamined,
-        totalKeysExamined: es.totalKeysExamined,
-        executionTimeMillis: es.executionTimeMillis,
-        planSummary: exp.queryPlanner.winningPlan.inputStage?.stage || exp.queryPlanner.winningPlan.stage
-      };
-    }
-
-    print(JSON.stringify({
-      userStatusSort: {
-        baselineCollscan: extract("COLLSCAN ($natural)", q1Unindexed),
-        compoundIndex: extract("IXSCAN (userId_1_status_1_createdAt_-1)", q1Indexed)
-      },
-      queueStatusSort: {
-        baselineCollscan: extract("COLLSCAN ($natural)", q2Unindexed),
-        compoundIndex: extract("IXSCAN (queueName_1_status_1_createdAt_-1)", q2Indexed)
-      }
-    }));
-  `;
-
-  const raw = runCompose(['exec', '-T', 'mongodb', 'mongosh', 'taskflow', '--quiet', '--eval', script]);
+  const raw = runCompose(
+    ['exec', '-T', 'mongodb', 'mongosh', 'taskflow', '--quiet', '--file', '/dev/stdin'],
+    { input: script }
+  );
   const parsed = JSON.parse(raw);
 
   if (
