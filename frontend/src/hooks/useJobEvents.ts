@@ -148,7 +148,7 @@ export function useJobEvents(options: UseJobEventsOptions = {}) {
       socket.off<JobEventPayload>(SocketEventName.JOB_CANCELLED, handleLifecycle);
       socket.off<JobEventPayload>(SocketEventName.JOB_DEAD_LETTERED, handleLifecycle);
     };
-  }, [socket, handleProgress, handleLifecycle]);
+  }, [socket, isConnected, handleProgress, handleLifecycle]);
 
   return {
     progress: currentProgress,

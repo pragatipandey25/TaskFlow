@@ -187,6 +187,12 @@ export class EventPublisher {
     if (!io || !isDistributed) {
       try {
         const redis = getRedisClient();
+        if (redis.status === 'wait') {
+          await Promise.race([
+            redis.connect(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Redis connect timeout')), 1500)),
+          ]).catch(() => {});
+        }
         if (redis.status === 'ready' || redis.status === 'connect') {
           const message = JSON.stringify({
             originId: instanceId,

@@ -329,4 +329,51 @@ test.describe('M10.4 Real Browser End-to-End Validation', () => {
     expect(consoleErrors.filter((e) => !e.includes('status of 401'))).toEqual([]);
     expect(serverErrors).toEqual([]);
   });
+
+  test('4. Job cancellation workflow and WebSocket disconnect/reconnect recovery', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const serverErrors: string[] = [];
+    attachBrowserDiagnostics(page, consoleErrors, serverErrors);
+
+    await loginViaUI(page, accounts.dev.email, accounts.dev.password);
+    await page.getByRole('link', { name: 'Jobs', exact: true }).click();
+    await expect(page).toHaveURL(/\/jobs/);
+    await expect(page.getByText('Real-Time Sync')).toBeVisible();
+
+    // Submit a delayed job and cancel it through the JobDetailModal UI
+    await page.getByRole('button', { name: /Submit New Job/i }).click();
+    const submitModal = page.locator('div.fixed', {
+      has: page.getByRole('heading', { name: 'Submit Background Job' }),
+    });
+    const cancelJobName = `E2E Cancel Job ${runSuffix}`;
+    await submitModal.locator('div:has(> label:has-text("Job Name")) input').fill(cancelJobName);
+    await submitModal.locator('div:has(> label:has-text("Delay (ms)")) input').fill('30000');
+    await submitModal.getByRole('button', { name: /Dispatch Job/i }).click();
+
+    const detailModal = page.locator('div.fixed', { has: page.getByRole('heading', { name: cancelJobName }) });
+    await expect(detailModal).toBeVisible();
+    await expect(detailModal.locator('span').filter({ hasText: /^DELAYED$/ }).first()).toBeVisible();
+
+    await detailModal.getByRole('button', { name: 'Cancel Job' }).click();
+    await expect(detailModal.locator('span').filter({ hasText: /^CANCELLED$/ }).first()).toBeVisible({
+      timeout: 15000,
+    });
+    await detailModal.getByRole('button', { name: 'Close' }).click();
+    await expect(page.locator('tr', { hasText: cancelJobName }).getByText('CANCELLED').first()).toBeVisible();
+
+    expect(consoleErrors.filter((e) => !e.includes('status of 401'))).toEqual([]);
+    expect(serverErrors).toEqual([]);
+
+    // Restart backend API container while browser is connected and verify WebSocket recovery
+    runCompose(['restart', 'backend']);
+    await expect(page.getByText('Real-Time Sync')).toBeVisible({ timeout: 45000 });
+    await expect(page.getByText('WebSocket Connected')).toBeVisible({ timeout: 15000 });
+
+    // Confirm dashboard state remains interactive after reconnect
+    await page.reload();
+    await expect(page).toHaveURL(/\/jobs/);
+    await expect(page.locator('tr', { hasText: cancelJobName }).getByText('CANCELLED').first()).toBeVisible({
+      timeout: 15000,
+    });
+  });
 });

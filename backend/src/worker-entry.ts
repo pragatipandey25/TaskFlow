@@ -1,7 +1,7 @@
 import { env } from './config/env.config.js';
 import { logger } from './core/logging/logger.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
-import { disconnectRedis } from './config/redis.js';
+import { disconnectRedis, getRedisClient } from './config/redis.js';
 import { registerDefaultProcessors } from './core/worker/register-processors.js';
 import { workerManager } from './core/worker/worker-manager.js';
 import { jobReconciliationService } from './core/queue/reconciliation.service.js';
@@ -21,6 +21,19 @@ async function startWorker(): Promise<void> {
   } catch (err) {
     logger.error('Worker failed to connect to MongoDB:', err);
     process.exit(1);
+  }
+
+  // Establish lazy Redis client connection for heartbeats and cross-process Socket.io events
+  try {
+    const redis = getRedisClient();
+    if (redis.status === 'wait') {
+      await Promise.race([
+        redis.connect(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Redis connect timeout')), 3000)),
+      ]);
+    }
+  } catch (err) {
+    logger.warn('Worker initial Redis publisher/heartbeat connect deferred (will retry):', err);
   }
 
   // Register built-in demonstration job handlers
