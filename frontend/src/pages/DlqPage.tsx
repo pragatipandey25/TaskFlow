@@ -46,9 +46,11 @@ export const DlqPage: React.FC = () => {
   const [isDetailOpen, setIsDetailOpen] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const fetchDlqData = useCallback(async () => {
+  const fetchDlqData = useCallback(async (options?: { preserveFeedback?: boolean }) => {
     setIsLoading(true);
-    setFeedbackMessage(null);
+    if (options?.preserveFeedback !== true) {
+      setFeedbackMessage(null);
+    }
     try {
       const queueParam = selectedQueue === 'ALL' ? undefined : selectedQueue;
       const [statsRes, jobsRes] = await Promise.all([
@@ -97,7 +99,7 @@ export const DlqPage: React.FC = () => {
         type: 'success',
         text: `Job ${job.name} successfully re-enqueued for execution.`,
       });
-      fetchDlqData();
+      fetchDlqData({ preserveFeedback: true });
     } catch (err) {
       setFeedbackMessage({
         type: 'error',
@@ -125,7 +127,7 @@ export const DlqPage: React.FC = () => {
         type: 'success',
         text: `Successfully re-enqueued ${result.redrivenCount} dead-letter jobs.`,
       });
-      fetchDlqData();
+      fetchDlqData({ preserveFeedback: true });
     } catch (err) {
       setFeedbackMessage({
         type: 'error',
@@ -152,7 +154,7 @@ export const DlqPage: React.FC = () => {
 
         <div className="flex items-center space-x-3">
           <button
-            onClick={fetchDlqData}
+            onClick={() => fetchDlqData()}
             disabled={isLoading}
             className="p-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 rounded-xl transition"
             title="Refresh DLQ"
