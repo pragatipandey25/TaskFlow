@@ -348,3 +348,52 @@ jobs:
         run: |
           docker compose -f docker-compose.yml --env-file .env down -v || true
           rm -f .env
+
+  m10-5-load-verification:
+    name: Performance & Load Verification (M10.5)
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Create Ephemeral Env and Build Images
+        run: |
+          grep -vE '^(JWT_SECRET|JWT_REFRESH_SECRET|CORS_ORIGIN)=' .env.example > .env
+          {
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo "JWT_REFRESH_SECRET=$(openssl rand -hex 32)"
+            echo "CORS_ORIGIN=http://localhost"
+          } >> .env
+          docker compose -f docker-compose.yml --env-file .env build
+
+      - name: Run Real Docker HTTP Load, Worker Scaling & MongoDB Explain Suite
+        run: |
+          docker compose -f docker-compose.yml --env-file .env up -d --scale worker=1 --wait
+          node scripts/verify-m10-5-load.mjs
+
+      - name: Upload M10.5 Benchmark Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m10-5-load-report
+          path: reports/m10-5-load-report.json
+          retention-days: 7
+
+      - name: Dump Stack Logs on Failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.yml --env-file .env ps -a || true
+          docker compose -f docker-compose.yml --env-file .env logs --tail=100 backend worker redis mongodb || true
+
+      - name: Teardown Stack and Ephemeral Env
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml --env-file .env down -v || true
+          rm -f .env
