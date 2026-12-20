@@ -220,8 +220,8 @@ async function runWriteDrainStage({ token, runTag, workerScale, jobCount, httpCo
   const backlogPoller = (async () => {
     while (pollingQueue) {
       try {
-        const qRes = await apiRequest('/api/queues/default', { token });
-        const counts = qRes.data.data?.jobCounts || qRes.data.data?.counts || {};
+        const qRes = await apiRequest('/api/queues/default/stats', { token });
+        const counts = qRes.data.data?.counts || qRes.data.data?.jobCounts || {};
         const depth = (counts.waiting || 0) + (counts.active || 0) + (counts.delayed || 0);
         if (depth > peakBacklogDepth) {
           peakBacklogDepth = depth;
@@ -276,8 +276,8 @@ async function runWriteDrainStage({ token, runTag, workerScale, jobCount, httpCo
       if (statsSnapshot.length === 0) {
         statsSnapshot = captureDockerStats();
       }
-      const qRes = await apiRequest('/api/queues/default', { token });
-      const counts = qRes.data.data?.jobCounts || {};
+      const qRes = await apiRequest('/api/queues/default/stats', { token });
+      const counts = qRes.data.data?.counts || qRes.data.data?.jobCounts || {};
       const depth = (counts.waiting || 0) + (counts.active || 0);
       if (depth > peakBacklogDepth) {
         peakBacklogDepth = depth;
@@ -570,7 +570,7 @@ async function main() {
   await pollUntil(
     async () => {
       const h = await apiRequest('/api/health/ready');
-      return h.data?.status === 'ok' ? h.data : null;
+      return h.data?.data?.status === 'healthy' ? h.data.data : null;
     },
     { timeoutMs: 45000, intervalMs: 1000, label: 'backend /api/health/ready' }
   );
