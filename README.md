@@ -186,13 +186,11 @@ TaskFlow/
 
 ## 7. Current Project Status
 
-- **Phase**: **Milestone 9 — Dockerization, Orchestration & Production Readiness (Implemented; Docker Runtime Verification Pending)**
+- **Phase**: **Milestone 10 — Production Deployment, End-to-End Validation & Operational Reliability (Verified via GitHub Actions Run #24 `50753802384` on commit `5049fdc`)**
 - **Verification Summary**:
-  - Full TypeScript monorepo typecheck (`npm run typecheck`) and production build (`npm run build`) across `@taskflow/shared`, `@taskflow/backend`, and `@taskflow/frontend`: **0 errors**.
-  - ESLint verification (`npm run lint`): **0 errors, 0 warnings**.
-  - Automated Jest test suites (using `MongoMemoryReplSet` / `MiniRedisServer` on local host): **33 suites, 270 tests passed, 0 failed** (7 shared + 235 backend + 28 frontend).
-  - Backend test coverage (`npm run test:coverage --workspace=backend`): **89.07% statements, 77.86% branches, 87.25% functions, 89.46% lines**.
-  - Multi-stage Dockerfiles (`infrastructure/docker/Dockerfile.*`), Nginx WebSocket/API reverse proxy, `.dockerignore`, `.env.example` templates, and fail-fast Compose configurations (`docker-compose.yml` & `infrastructure/docker-compose.yml`) implemented; live container checks (`docker compose up --build`, `--scale worker=4`, volume persistence, and Milestone 8 deferred infrastructure items) remain **`NOT VERIFIED`** locally due to no Docker CLI on the Windows host.
+  - Full TypeScript monorepo typecheck (`npm run typecheck`), ESLint (`npm run lint`), and production build (`npm run build`) across `@taskflow/shared`, `@taskflow/backend`, and `@taskflow/frontend`: **0 errors**.
+  - Automated Jest test suites (local `MongoMemoryReplSet` / `MiniRedisServer` on Windows, and real Redis 7.2 + MongoDB 7.0 service containers in CI): **35 suites, 286 tests passed, 0 failed** (`7` shared + `251` backend across `30` suites + `28` frontend across `4` suites).
+  - GitHub Actions 9-job Docker & E2E verification (`ubuntu-latest`, Run #24 `50753802384`): **9/9 jobs passed**, covering `M10.1` Docker Compose build/startup/Nginx proxy/health checks, `M10.2` `--scale worker=4` distributed processing (`scripts/verify-m10-2-workers.mjs`), `M10.3` `SIGKILL` recovery & volume persistence (`scripts/verify-m10-3-recovery.mjs`), `M10.4` Chromium Playwright E2E (`e2e/m10-4-browser.spec.ts`), and `M10.5` HTTP load, scaling & MongoDB `.explain("executionStats")` verification (`scripts/verify-m10-5-load.mjs`).
 
 ---
 
@@ -245,8 +243,12 @@ npm test --workspace=@taskflow/frontend
 # Measure backend code coverage
 npm run test:coverage --workspace=backend
 
-# Run reproducible queue & worker load benchmark
+# Run reproducible queue & worker load benchmark (in-process vs. real Docker stack)
 npm run benchmark:load --workspace=backend
+npm run test:load:docker
+
+# Run Playwright Chromium browser E2E tests against live Compose stack (http://localhost)
+npm run test:e2e:browser
 
 # Run strict TypeScript typechecking across all 3 workspaces
 npm run typecheck
@@ -263,6 +265,8 @@ npm run build
   - `lint-and-typecheck`: Runs `npm run lint` and `npm run typecheck`.
   - `test-shared-and-frontend`: Runs `@taskflow/shared` and `@taskflow/frontend` Jest suites.
   - `test-backend`: Provisions `redis:7.2-alpine` and `mongo:7.0` service containers and executes `npm test --workspace=backend`.
+  - `docker-runtime-verification`: Builds images, validates both Compose files, tests Nginx proxies/headers and `USER node`.
+  - `m10-2-worker-verification`, `m10-3-recovery-verification`, `m10-4-browser-e2e`, `m10-5-load-verification`: Execute live Docker Compose worker scaling, crash/persistence recovery, Chromium E2E, and HTTP/MongoDB benchmarks.
   - `build-production`: Verifies `npm run build` across all workspaces after all quality checks pass.
 
 ---
@@ -316,9 +320,6 @@ docker compose logs -f backend worker
   ```
 - Warning: `docker compose down -v` deletes persistent volumes and wipes all queued/stored data.
 
-### 9.5 Verification Checklist on Docker-Enabled Host
-Because the local build environment lacks Docker, run the following on a Docker-enabled host or CI runner before production cutover:
-1. Verify `docker compose up --build -d` reaches `healthy` status across `mongodb`, `redis`, `backend`, and `frontend`.
-2. Verify `docker compose up --scale worker=4 -d` connects 4 worker replicas and executes jobs without duplicate processing.
-3. Verify `docker compose down && docker compose up -d` preserves users, jobs, and Redis state across restarts.
-4. Execute the deferred Milestone 8 real-container, stalled-job `SIGKILL`, browser E2E, and HTTP load benchmarks documented in [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md#L244-L252).
+### 9.5 Production Deployment Notes & Security Caveats
+- Docker runtime checks (`M10.1`–`M10.5`) passed on GitHub Actions `ubuntu-latest` (Run #24 `50753802384`); the local Windows host remains without Docker CLI.
+- Before exposing to untrusted networks, terminate TLS in front of Nginx (`80`), restrict direct host port bindings for `mongodb` (`27017`) and `redis` (`6379`) via firewall/Compose overrides, configure `REDIS_PASSWORD`, and review upstream dependency advisories via `npm audit --omit=dev` (documented in [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md)).
