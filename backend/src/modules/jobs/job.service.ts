@@ -219,7 +219,8 @@ export class JobService {
     }
 
     if (query.search) {
-      const searchRegex = new RegExp(query.search, 'i');
+      const escapedSearch = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escapedSearch, 'i');
       filter.$or = [{ name: searchRegex }, { tags: { $in: [query.search] } }];
     }
 

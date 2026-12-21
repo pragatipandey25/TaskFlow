@@ -16,6 +16,9 @@ import { workerRoutes } from './modules/workers/worker.routes.js';
 export function createApp(): Express {
   const app = express();
 
+  // Respect single reverse-proxy hop (Nginx -> Express) for accurate client IP & rate limiting
+  app.set('trust proxy', 1);
+
   // Security headers
   app.use(helmet());
 

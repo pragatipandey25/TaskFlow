@@ -572,6 +572,26 @@ function writeReportFiles(report) {
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');
   }
+
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const scaleSummary = report.scalingStages
+      .map(
+        (s) =>
+          `w=${s.workerScale}(${s.distinctWorkersUsed}active):httpRPS=${s.httpRps},JPS=${s.jobThroughputJps},httpP50/95/99=${s.httpLatencyMs.p50Ms}/${s.httpLatencyMs.p95Ms}/${s.httpLatencyMs.p99Ms}ms,e2eP50/95/99=${s.jobEndToEndLatencyMs.p50Ms}/${s.jobEndToEndLatencyMs.p95Ms}/${s.jobEndToEndLatencyMs.p99Ms}ms,backlog=${s.peakBacklogDepth}`
+      )
+      .join(' | ');
+    const ov = report.overloadStage;
+    const rd = report.readThroughput;
+    const exU = report.mongoExplain.userStatusSort;
+    const exQ = report.mongoExplain.queueStatusSort;
+    const statsSummary = ov.dockerStats
+      .map((c) => `${c.name}:${c.cpuPerc}/${c.memUsage}`)
+      .join(', ');
+    console.log(`::notice title=M10.5 Scaling Metrics::${scaleSummary}`);
+    console.log(
+      `::notice title=M10.5 Overload, Read & DB Explain::overload(${ov.jobCount}@c${ov.httpConcurrency},${ov.payloadBytes}B):httpRPS=${ov.httpRps},JPS=${ov.jobThroughputJps},e2eP95=${ov.jobEndToEndLatencyMs.p95Ms}ms,backlog=${ov.peakBacklogDepth},5xx=${ov.unexpected5xx} | read(${rd.requestCount}@c${rd.concurrency}):RPS=${rd.rps},p50=${rd.latencyMs.p50Ms}ms,p95=${rd.latencyMs.p95Ms}ms,p99=${rd.latencyMs.p99Ms}ms | explainUser=${exU.baselineCollscan.totalDocsExamined}->${exU.compoundIndex.totalDocsExamined}docs(${exU.compoundIndex.executionTimeMillis}ms) | explainQueue=${exQ.baselineCollscan.totalDocsExamined}->${exQ.compoundIndex.totalDocsExamined}docs(${exQ.compoundIndex.executionTimeMillis}ms) | stats=${statsSummary}`
+    );
+  }
 }
 
 async function main() {

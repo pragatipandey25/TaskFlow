@@ -4,6 +4,7 @@ import { createApp } from '../../src/app.js';
 import { UserModel } from '../../src/models/user.model.js';
 import { JobModel } from '../../src/models/job.model.js';
 import { env } from '../../src/config/env.config.js';
+import { ensureDatabaseIndexes } from '../../src/config/database.js';
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { sanitizePayload } from '../../src/core/logging/log-sanitizer.js';
 import {
@@ -227,6 +228,52 @@ describe('Phase 11: Security Regression & Authorization Audit Tests', () => {
 
       expect(res.body.data.passwordHash).toBeUndefined();
       expect(res.body.data.password).toBeUndefined();
+    });
+  });
+
+  describe('6. M10.7 Production Hardening, Proxy Trust & ReDoS Protection', () => {
+    it('should safely handle malformed regex and ReDoS patterns in /api/jobs search query without 500 error', async () => {
+      await JobModel.create({
+        jobId: 'job_regex_literal_01',
+        userId: devUserId,
+        name: 'Invoice (2026) [Final]+Check',
+        type: 'DATA_PROCESSING',
+        payload: { items: [] },
+        status: JobStatus.QUEUED,
+      });
+
+      const malformedRes = await request(app)
+        .get('/api/jobs?search=' + encodeURIComponent('(((unclosed['))
+        .set('Authorization', `Bearer ${devToken}`);
+
+      expect(malformedRes.status).toBe(200);
+      expect(malformedRes.body.success).toBe(true);
+      expect(malformedRes.body.data).toEqual([]);
+
+      const literalRes = await request(app)
+        .get('/api/jobs?search=' + encodeURIComponent('(2026) [Final]+Check'))
+        .set('Authorization', `Bearer ${devToken}`);
+
+      expect(literalRes.status).toBe(200);
+      expect(literalRes.body.data).toHaveLength(1);
+      expect(literalRes.body.data[0].jobId).toBe('job_regex_literal_01');
+    });
+
+    it('should configure trust proxy = 1 for reverse-proxy client IP isolation', () => {
+      expect(app.get('trust proxy')).toBe(1);
+    });
+
+    it('should idempotently ensure production MongoDB indexes via ensureDatabaseIndexes()', async () => {
+      await ensureDatabaseIndexes();
+      const jobIndexes = await JobModel.collection.indexes();
+      const hasCompoundUserStatus = jobIndexes.some(
+        (idx) =>
+          idx.key &&
+          idx.key.userId === 1 &&
+          idx.key.status === 1 &&
+          idx.key.createdAt === -1
+      );
+      expect(hasCompoundUserStatus).toBe(true);
     });
   });
 });
